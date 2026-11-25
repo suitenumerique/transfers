@@ -343,5 +343,6 @@
   "This field is required.": "This field is required.",
   "Files can't be sent to this address here. Example of an accepted address: {{example}}": "Files can't be sent to this address here. Example of an accepted address: {{example}}",
   "The agent you are sending files to, e.g. {{example}}.": "The agent you are sending files to, e.g. {{example}}.",
-  "Close the link after the next deposit": "Close the link after the next deposit"
+  "Close the link after the next deposit": "Close the link after the next deposit",
+  "Too many wrong codes. Ask for a new one.": "Too many wrong codes. Ask for a new one."
 }

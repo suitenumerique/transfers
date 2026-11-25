@@ -286,13 +286,24 @@ class DepositChallengeView(APIView):
         # The code count and the new challenge in one transaction, under a
         # lock on the address; the mail goes out after it.
         with transaction.atomic():
+            if space is not None:
+                # Locked and read again: a deletion or a closing since the
+                # first read answers as closed, not with a challenge.
+                space = (
+                    models.DepositSpace.objects.select_for_update()
+                    .filter(pk=space.pk)
+                    .first()
+                )
+                if space is None or not space.is_open:
+                    return Response(CLOSED_BODY, status=410)
             try:
                 if code_needed:
-                    # Codes are only sent here, so this limit is only enforced here.
+                    # Codes are only sent here, so this limit is only
+                    # enforced here.
                     deposits.lock_code_requests(data["depositor_email"])
                     deposits.check_code_requests(data["depositor_email"])
-                # Early, unlocked check: finalize checks the caps again under
-                # lock. Refusing now spares the depositor an upload that would fail.
+                # Early check: finalize checks the caps again under lock.
+                # Refusing now spares the depositor an upload that would fail.
                 deposits.check_caps(
                     target=target, depositor_email=data["depositor_email"]
                 )
@@ -357,6 +368,17 @@ class DepositVerifyView(APIView):
                     "attempts_left": deposits.attempts_left(challenge),
                 },
                 status=400,
+            )
+        # The last try was wrong, or a later one came: not an expiry.
+        if result != "ok" and (
+            challenge.verified_at is None and not deposits.attempts_left(challenge)
+        ):
+            return Response(
+                {
+                    "detail": "Too many wrong codes. Ask for a new one.",
+                    "reason": "too_many_attempts",
+                },
+                status=410,
             )
         if result != "ok":
             return Response(

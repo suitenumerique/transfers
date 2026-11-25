@@ -31,6 +31,7 @@ import {
   UploadRing,
 } from "@/features/transfers/components/TransferForm";
 import { isScanBlocking } from "@/features/transfers/utils/scanStatus";
+import { ciphertextSize } from "@/features/transfers/upload/encryption";
 import { formatFileSize } from "@/features/utils/string-helper";
 import { depositErrorMessage } from "./depositErrors";
 
@@ -79,7 +80,10 @@ export function DepositUpload({
     if (draft.isFinalizing) return;
     setFileError(null);
     setSubmitError(null);
-    const oversized = incoming.find((f) => f.size > maxFileSize);
+    // The API caps the encrypted size: a little over the file's own.
+    const stored = (size: number) =>
+      ciphertextSize(size, config.TRANSFER_CHUNK_SIZE);
+    const oversized = incoming.find((f) => stored(f.size) > maxFileSize);
     if (oversized) {
       setFileError(
         t("File too large: {{name}} ({{size}}). Maximum: {{max}}.", {
@@ -97,8 +101,8 @@ export function DepositUpload({
       return;
     }
     const total =
-      draft.files.reduce((sum, f) => sum + f.total, 0) +
-      newFiles.reduce((sum, f) => sum + f.size, 0);
+      draft.files.reduce((sum, f) => sum + stored(f.total), 0) +
+      newFiles.reduce((sum, f) => sum + stored(f.size), 0);
     if (total > maxDepositSize) {
       setFileError(
         t("Total size exceeds the limit of {{max}}.", {
