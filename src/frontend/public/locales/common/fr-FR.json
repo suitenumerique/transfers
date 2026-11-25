@@ -344,5 +344,6 @@
   "This field is required.": "Ce champ est obligatoire.",
   "Files can't be sent to this address here. Example of an accepted address: {{example}}": "Impossible d'envoyer des fichiers à cette adresse ici. Exemple d'adresse acceptée : {{example}}",
   "The agent you are sending files to, e.g. {{example}}.": "L'agent à qui vous envoyez des fichiers, par exemple {{example}}.",
-  "Close the link after the next deposit": "Fermer le lien après le prochain dépôt"
+  "Close the link after the next deposit": "Fermer le lien après le prochain dépôt",
+  "Too many wrong codes. Ask for a new one.": "Trop de codes erronés. Demandez-en un nouveau."
 }
