@@ -1,8 +1,9 @@
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Trans, useTranslation } from "react-i18next";
-import { Button } from "@gouvfr-lasuite/cunningham-react";
+import { Button } from "@gouvfr-lasuite/ui-components";
 import { openPicker } from "@gouvfr-lasuite/drive-sdk";
-import { FolderDrive } from "@gouvfr-lasuite/ui-kit/icons";
+import { FolderDrive } from "@gouvfr-lasuite/ui-components/icons";
 import { useConfig } from "@/features/providers/config";
 import type { DrivePickedItem } from "../api/useTransferDraft";
 
@@ -29,6 +30,30 @@ function joinUrl(base: string, path: string): string {
   return base.replace(/\/+$/, "") + "/" + path.replace(/^\/+/, "");
 }
 
+// Drive serves a 404 picker page when SDK_ENABLED is off (its default since
+// Drive 0.25), and its relay is unreadable from our origin unless listed in
+// SDK_CORS_ALLOWED_ORIGINS. Probing the relay once tells both cases apart
+// from a working picker before a click opens the popup.
+function useDriveRelayAvailable(apiUrl: string | null) {
+  return useQuery({
+    queryKey: ["drive-sdk-relay", apiUrl],
+    enabled: apiUrl !== null,
+    queryFn: async () => {
+      try {
+        const response = await fetch(
+          `${apiUrl}/sdk-relay/events/${crypto.randomUUID()}/`,
+          { credentials: "omit" },
+        );
+        return response.ok;
+      } catch {
+        return false;
+      }
+    },
+    staleTime: Infinity,
+    retry: false,
+  });
+}
+
 // Design note: attachment is a *server-side import* — we pass the Drive
 // public permalink (``url_permalink``) to the backend, which streams the
 // bytes into our S3 via a celery task. No dl+ul through the browser means
@@ -50,12 +75,22 @@ export function DriveAttachButton({
   const { t } = useTranslation();
   const config = useConfig();
   const [busy, setBusy] = useState(false);
+  const apiUrl = config.DRIVE
+    ? joinUrl(config.DRIVE.base_url, config.DRIVE.api_url)
+    : null;
+  const relay = useDriveRelayAvailable(apiUrl);
 
-  if (!config.DRIVE) return null;
+  if (!config.DRIVE || apiUrl === null) return null;
 
   const drive = config.DRIVE;
 
   const handleClick = async () => {
+    if (relay.data === false) {
+      onError?.(
+        t("The {{app}} file picker is not available.", { app: drive.app_name }),
+      );
+      return;
+    }
     setBusy(true);
     try {
       // Known UX wart: the SDK resolves only on ITEMS_SELECTED / CANCEL
@@ -71,7 +106,7 @@ export function DriveAttachButton({
       // there pending a COOP-safe resolution).
       const result = await openPicker({
         url: joinUrl(drive.base_url, drive.sdk_url),
-        apiUrl: joinUrl(drive.base_url, drive.api_url),
+        apiUrl,
       });
       if (result.type !== "picked" || !result.items) return;
 

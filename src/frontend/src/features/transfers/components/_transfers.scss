@@ -60,12 +60,8 @@
 }
 
 // Landing page (unauthenticated)
-// Public landing (pre-login). Single centered column — an illustration
-// pairs with it on the right in the final mock, but that asset isn't
-// ready yet, so for now the content block sits alone, vertically and
-// horizontally centered in the viewport. Text stays left-aligned inside
-// the block (the mock places it in the left column; only the column
-// wrapper is centered).
+// Public landing (pre-login): the text column and, on wide screens, the
+// illustration on its right, centered together in the viewport.
 .home-landing {
   // Parent is a flex container from the UIKit MainLayout; without an
   // explicit width the section shrinks to fit its content and the
@@ -76,6 +72,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
+  gap: var(--c--globals--spacings--3xl);
   min-height: calc(100vh - 120px);
   padding:
     var(--c--globals--spacings--xl)
@@ -88,6 +85,18 @@
     max-width: 420px;
     width: 100%;
     gap: var(--c--globals--spacings--md);
+  }
+
+  &__banner {
+    flex-shrink: 1;
+    min-width: 0;
+    max-width: 480px;
+    width: 40%;
+    height: auto;
+
+    @media (max-width: 768px) {
+      display: none;
+    }
   }
 
   &__icon {
@@ -424,11 +433,17 @@
     display: grid;
     // minmax(0, …): each row is its own grid, so a column sized by its
     // content (a depositor's email) would shift that row's columns.
-    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
+    // The row's icon tile has its own column, so the 2/1/1 split is shared
+    // by the labels only; the first cell spans tile and label.
+    grid-template-columns: 32px minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
     gap: var(--c--globals--spacings--sm);
     padding:
       var(--c--globals--spacings--xs) 0;
     align-items: center;
+
+    > :first-child {
+      grid-column: 1 / 3;
+    }
   }
 
   &__history-head {
@@ -972,45 +987,6 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-
-  // Right-aligned text action ("Annuler" red during upload, "Supprimer"
-  // neutral when done). Plain button chrome — no border, just a color
-  // swap on hover.
-  &__file-action {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    flex-shrink: 0;
-    padding: var(--c--globals--spacings--2xs);
-    background: transparent;
-    border: 0;
-    color: var(--c--contextuals--content--semantic--neutral--secondary);
-    cursor: pointer;
-
-    > svg {
-      display: block;
-      width: 18px;
-      height: 18px;
-    }
-
-    &:hover:not(:disabled) {
-      color: var(--c--contextuals--content--semantic--neutral--primary);
-    }
-
-    &:disabled {
-      cursor: not-allowed;
-      opacity: 0.4;
-    }
-
-    &--cancel {
-      color: var(--c--contextuals--content--semantic--error--primary);
-
-      &:hover:not(:disabled) {
-        color: var(--c--contextuals--content--semantic--error--primary);
-        opacity: 0.8;
-      }
-    }
-  }
 }
 
 // Shared file row — single-line card used by the upload form (during /
@@ -1034,8 +1010,9 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 22px;
-    height: 22px;
+    // Room for the file type icon (28px); status icons stay 22px, centered.
+    width: 28px;
+    height: 28px;
     flex-shrink: 0;
     color: var(--c--contextuals--content--semantic--brand--primary);
 
@@ -1058,6 +1035,12 @@
 
   &--error &__icon {
     color: var(--c--contextuals--content--semantic--error--primary);
+  }
+
+  &__actions {
+    display: flex;
+    flex-shrink: 0;
+    gap: var(--c--globals--spacings--3xs);
   }
 
   &__label {
@@ -1827,5 +1810,36 @@
   svg {
     width: 14px;
     height: 14px;
+  }
+}
+
+// Information drawer of the file preview (the (i) button).
+.preview-details {
+  padding: var(--c--globals--spacings--md);
+
+  &__title {
+    margin: 0 0 var(--c--globals--spacings--md);
+    font-size: var(--c--globals--font--sizes--md);
+    font-weight: 700;
+    overflow-wrap: anywhere;
+    color: var(--c--contextuals--content--semantic--neutral--primary);
+  }
+
+  &__list {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: var(--c--globals--spacings--xs) var(--c--globals--spacings--md);
+    margin: 0;
+    font-size: var(--c--globals--font--sizes--sm);
+
+    dt {
+      color: var(--c--contextuals--content--semantic--neutral--secondary);
+    }
+
+    dd {
+      margin: 0;
+      overflow-wrap: anywhere;
+      color: var(--c--contextuals--content--semantic--neutral--primary);
+    }
   }
 }

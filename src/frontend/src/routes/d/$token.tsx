@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import { Spinner } from "@gouvfr-lasuite/ui-kit";
+import { Spinner } from "@gouvfr-lasuite/ui-components";
 import { usePublicDepositSpace } from "@/features/deposits/api/usePublicDepositSpace";
 import { depositErrorMessage } from "@/features/deposits/components/depositErrors";
 import { DepositWizard } from "@/features/deposits/components/DepositWizard";

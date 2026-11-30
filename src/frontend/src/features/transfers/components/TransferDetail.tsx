@@ -1,8 +1,8 @@
-import { ReactNode, useEffect, useRef, useState } from "react";
+import { ComponentType, ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Button, Input, Modal, ModalSize, Tooltip, useModal, VariantType } from "@gouvfr-lasuite/cunningham-react";
-import { Spinner } from "@gouvfr-lasuite/ui-kit";
-import { ArrowUpRight, Checkmark, CheckmarkShield, ChevronDown, Clock, Copy, Doc, Download, Edit, Folder, Globe, Lock, Perso, Warning } from "@gouvfr-lasuite/ui-kit/icons";
+import { Alert, Button, Input, Modal, ModalSize, Tooltip, useModal, VariantType } from "@gouvfr-lasuite/ui-components";
+import { FileIcon, Spinner } from "@gouvfr-lasuite/ui-components";
+import { Archive, ArrowUpRight, Ban, Checkmark, CheckmarkShield, ChevronDown, Clock, Copy, Download, Edit, Eye, FileDelete, FolderPlus, Globe, History, Hourglass, Inbox, ExternalLink, Lock, Mail, Perso, Retry, Send, Trash, UserCheck, Warning } from "@gouvfr-lasuite/ui-components/icons";
 import type { ScanStatus, TransferDetail as TransferDetailType, TransferEvent } from "@/features/api/types";
 import { ApiError } from "@/features/api/client";
 import { formatFileSize } from "@/features/utils/string-helper";
@@ -22,6 +22,7 @@ import { useTransferEvents } from "../api/useTransferEvents";
 import { useDeadlineFlag } from "../utils/useDeadlineFlag";
 import { hasUnscannedFiles } from "../utils/scanStatus";
 import { recallSpaceKey } from "@/features/deposits/spaces";
+import { forgetTransferKey, recallTransferKey } from "../utils/transferKeys";
 import { DepositorMeta } from "./DepositorMeta";
 import { DownloadView } from "./DownloadView";
 import { FileItem } from "./FileItem";
@@ -45,6 +46,32 @@ const EVENT_LABELS: Record<string, string> = {
   inbound_claimed: "Collected",
   transfer_renamed: "Renamed to {{new_title}}",
 };
+
+// The history row's icon, by event type.
+const EVENT_ICONS: Record<string, ComponentType> = {
+  transfer_created: FolderPlus,
+  email_sent: Mail,
+  invitations_resent: Send,
+  link_opened: ExternalLink,
+  file_downloaded: Download,
+  transfer_deactivated_manually: Ban,
+  transfer_deactivated_after_first_download: Archive,
+  transfer_deactivated_after_expiry: Hourglass,
+  file_deleted: FileDelete,
+  transfer_deleted: Trash,
+  deposit_received: Inbox,
+  inbound_claimed: UserCheck,
+  transfer_renamed: Edit,
+};
+
+function eventIcon(ev: TransferEvent): ComponentType {
+  const payload = ev.payload as Record<string, unknown>;
+  if (ev.event_type === "file_downloaded") {
+    if (payload.preview === true) return Eye;
+    if (payload.resume === true) return Retry;
+  }
+  return EVENT_ICONS[ev.event_type] ?? History;
+}
 
 // What the row's tooltip shows on hover, from the event payload: the file
 // for a download, the address for a sent notification. Null when the
@@ -128,14 +155,7 @@ export function TransferDetail({
   };
   const isRetrying = resendTransfer.isPending || isAwaitingRetry;
 
-  // encryption: the working link only ever existed on the success screen post-
-  // finalize (via the navigation hash). We don't persist it anywhere, so
-  // the detail page can never reconstruct it. For non-encrypted the bare token
-  // is enough — same URL the recipient receives.
   const baseUrl = transferBaseUrl(transfer.public_token);
-  // Confidential transfers can't be reconstructed here — the key lived only
-  // on the success screen. Normal transfers get a bare, working link.
-  const downloadUrl = transfer.confidential ? "" : baseUrl;
   // Every finalized transfer is encrypted; null chunk size = legacy plaintext.
   // Encrypted files need the recipient SW to decrypt, which this detail page
   // doesn't run — so per-file download is disabled and the sender uses the
@@ -144,6 +164,22 @@ export function TransferDetail({
   // A deposit: files sent to this agent by someone without an account. Its
   // link opens for the owner alone, so there is nothing to share.
   const isInbound = transfer.direction === "inbound";
+  // A confidential key never reaches the server: only the browser that sent
+  // the transfer, or created the deposit's space, knows it.
+  const knownKey = !transfer.confidential
+    ? null
+    : isInbound
+      ? transfer.deposit_space
+        ? recallSpaceKey(transfer.deposit_space)
+        : null
+      : recallTransferKey(transfer.id);
+  // Normal transfers get a bare, working link (the backend serves the key);
+  // a confidential one only from the browser that kept its key.
+  const downloadUrl = !transfer.confidential
+    ? baseUrl
+    : knownKey && baseUrl
+      ? `${baseUrl}#${knownKey}`
+      : "";
   const canDelete = transfer.owner === user?.id;
   const deleteButton = (
     <Button
@@ -156,18 +192,19 @@ export function TransferDetail({
     </Button>
   );
   const isPublicLink = transfer.sharing_mode === "link" && !isInbound;
-  // A deposit is downloaded right here: the download endpoint hands its
-  // owner the key, and the owner's own downloads are not journaled.
-  const depositDownload = useDownloadTransfer(
-    isInbound && transfer.status === "active"
+  // Files are opened right here whenever this page can decrypt them: the
+  // download endpoint hands the owner a normal transfer's key, and the
+  // owner's own downloads are not journaled.
+  const ownerDownload = useDownloadTransfer(
+    transfer.status === "active" &&
+      (isInbound || !transfer.confidential || knownKey)
       ? (transfer.public_token ?? undefined)
       : undefined,
   );
   // The deposit's files show with their "Download all", which takes the
   // delete button on its row.
-  const deleteInDownloadView = Boolean(
-    depositDownload.data && transfer.public_token,
-  );
+  const deleteInDownloadView =
+    isInbound && Boolean(ownerDownload.data && transfer.public_token);
   // Events recorded through a recipient's personal link carry their id;
   // name them in the history instead of a generic "Recipient".
   const recipientEmailById = new Map(
@@ -252,6 +289,7 @@ export function TransferDetail({
     // button already disables via ``isPending`` so no double-fire.
     hardDeleteTransfer.mutate(transfer.id, {
       onSuccess: () => {
+        forgetTransferKey(transfer.id);
         hardDeleteModal.close();
         void navigate({ to: "/" });
       },
@@ -419,9 +457,15 @@ export function TransferDetail({
           <>
             <span className="transfer-detail__meta-sep">·</span>
             <Tooltip
-              content={t(
-                "This transfer is confidential. The decryption key was only available when you created it; we never received it and don't keep it.",
-              )}
+              content={
+                knownKey && !isInbound
+                  ? t(
+                      "This transfer is confidential. Its decryption key is kept in this browser only; we never received it.",
+                    )
+                  : t(
+                      "This transfer is confidential. The decryption key was only available when you created it; we never received it and don't keep it.",
+                    )
+              }
               placement="top"
             >
               <span className="transfer-detail__meta-item transfer-detail__meta-item--encryption">
@@ -525,35 +569,31 @@ export function TransferDetail({
         </section>
       )}
 
-      {depositDownload.isLoading ? (
+      {ownerDownload.isLoading ? (
         <Spinner />
-      ) : depositDownload.isError ? (
+      ) : ownerDownload.isError ? (
         <Alert type={VariantType.ERROR} className="transfer-detail__scan-alert">
           {t("The files could not be loaded.")}{" "}
           <Button
             size="small"
             color="neutral"
             variant="tertiary"
-            onClick={() => void depositDownload.refetch()}
+            onClick={() => void ownerDownload.refetch()}
           >
             {t("Retry")}
           </Button>
         </Alert>
-      ) : depositDownload.data && transfer.public_token ? (
+      ) : ownerDownload.data && transfer.public_token ? (
         <DownloadView
           // Remounted per deposit: its key and confirmation are its own.
           key={transfer.public_token}
-          transfer={depositDownload.data}
+          transfer={ownerDownload.data}
           token={transfer.public_token}
           isOwner
           embedded
           // Beside "Download all" rather than on a row of its own.
-          actions={canDelete ? deleteButton : undefined}
-          knownKey={
-            transfer.confidential && transfer.deposit_space
-              ? recallSpaceKey(transfer.deposit_space)
-              : null
-          }
+          actions={isInbound && canDelete ? deleteButton : undefined}
+          knownKey={knownKey}
         />
       ) : (
         <ul
@@ -569,7 +609,13 @@ export function TransferDetail({
             return (
               <FileItem
                 key={file.id}
-                icon={<Doc />}
+                icon={
+                  <FileIcon
+                    file={{ title: file.filename, mimetype: file.mime_type }}
+                    type="normal"
+                    size={28}
+                  />
+                }
                 name={file.filename}
                 size={formatFileSize(file.plaintext_size ?? file.size)}
                 state={
@@ -624,11 +670,9 @@ export function TransferDetail({
       {isActive && !isInbound && (
         <div className="transfer-detail__actions">
           {isPublicLink && downloadUrl ? (
-            // encryption link-mode transfers have no downloadUrl on this page (the
-            // working link only existed on the success screen, with the key
-            // fragment). The button would be visible but its onClick would
-            // no-op — hide it entirely so the UI stops promising an action
-            // it can't deliver.
+            // No downloadUrl for a confidential transfer whose key this
+            // browser does not hold: hide the button rather than offer a
+            // link that cannot open the files.
             <Button
               color="brand"
               icon={copied ? <Checkmark /> : <Copy />}
@@ -707,7 +751,10 @@ export function TransferDetail({
               const label = t(
                 ev.event_type === "file_downloaded" && payload.resume === true
                   ? "Download resumed"
-                  : (EVENT_LABELS[ev.event_type] ?? ev.event_type),
+                  : ev.event_type === "file_downloaded" &&
+                      payload.preview === true
+                    ? "File viewed"
+                    : (EVENT_LABELS[ev.event_type] ?? ev.event_type),
                 payload,
               );
               const by =
@@ -725,13 +772,14 @@ export function TransferDetail({
                 typeof payload.old_title === "string"
                   ? t("Previous title: {{old_title}}", payload)
                   : eventDetail(ev);
+              const EventIcon = eventIcon(ev);
               const activity = (
                 <div className="transfer-detail__history-activity">
                   <span
                     className="transfer-detail__history-tile"
                     aria-hidden="true"
                   >
-                    <Folder />
+                    <EventIcon />
                   </span>
                   <span>{label}</span>
                 </div>

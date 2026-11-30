@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import { Button } from "@gouvfr-lasuite/cunningham-react";
-import { Spinner } from "@gouvfr-lasuite/ui-kit";
+import { Button } from "@gouvfr-lasuite/ui-components";
+import { Spinner } from "@gouvfr-lasuite/ui-components";
 import { RelativeDate } from "@/features/ui/components/relative-date";
 import { formatFileSize } from "@/features/utils/string-helper";
 import { useInboundTransfers } from "../api/useInboundTransfers";

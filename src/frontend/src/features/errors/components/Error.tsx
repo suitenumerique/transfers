@@ -1,4 +1,4 @@
-import { Mail } from "@gouvfr-lasuite/ui-kit/icons";
+import { Mail } from "@gouvfr-lasuite/ui-components/icons";
 import { useTranslation } from "react-i18next";
 
 import { useConfig } from "@/features/providers/config";
