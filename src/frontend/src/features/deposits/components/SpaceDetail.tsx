@@ -9,9 +9,9 @@ import {
   ModalSize,
   useModal,
   VariantType,
-} from "@gouvfr-lasuite/cunningham-react";
-import { UserAvatar } from "@gouvfr-lasuite/ui-kit";
-import { Checkmark, Copy, XMark } from "@gouvfr-lasuite/ui-kit/icons";
+} from "@gouvfr-lasuite/ui-components";
+import { UserAvatar } from "@gouvfr-lasuite/ui-components";
+import { Checkmark, Copy, XMark } from "@gouvfr-lasuite/ui-components/icons";
 import type { DepositSpace, DepositSpaceSettings } from "@/features/api/types";
 import { keyCheck } from "@/features/transfers/upload/encryption";
 import { useConfig } from "@/features/providers/config";
