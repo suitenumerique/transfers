@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { createFileRoute, Link, Navigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import { Button } from "@gouvfr-lasuite/cunningham-react";
-import { ProConnectButton, Spinner, UserMenu } from "@gouvfr-lasuite/ui-kit";
-import { QuestionMark } from "@gouvfr-lasuite/ui-kit/icons";
+import { Button } from "@gouvfr-lasuite/ui-components";
+import { ProConnectButton, Spinner, UserMenu } from "@gouvfr-lasuite/ui-components";
+import { QuestionMark } from "@gouvfr-lasuite/ui-components/icons";
 import { ApiError } from "@/features/api/client";
 import { loginAndReturn, logout, useAuth } from "@/features/auth";
 import { Gaufre } from "@/features/layouts/components/gaufre";

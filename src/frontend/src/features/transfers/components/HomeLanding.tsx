@@ -1,13 +1,12 @@
 import { useTranslation } from "react-i18next";
-import { Button } from "@gouvfr-lasuite/cunningham-react";
-import { ProConnectButton } from "@gouvfr-lasuite/ui-kit";
-import { ArrowRight } from "@gouvfr-lasuite/ui-kit/icons";
+import { Button } from "@gouvfr-lasuite/ui-components";
+import { ProConnectButton } from "@gouvfr-lasuite/ui-components";
+import { ArrowRight } from "@gouvfr-lasuite/ui-components/icons";
 import { loginAndReturn } from "@/features/auth";
 import { useConfig } from "@/features/providers/config";
 
-// Public landing, pre-login. Single centered column for now — the mock
-// pairs it with an illustration on the right which isn't ready yet.
-// Wire the right column back in once the asset lands.
+// Public landing, pre-login: the text column, and the illustration shared
+// with Drive's home page on the right.
 const LEARN_MORE_URL = "https://suiteterritoriale.anct.gouv.fr/";
 
 export function HomeLanding() {
@@ -65,6 +64,14 @@ export function HomeLanding() {
           </div>
         )}
       </div>
+      <img
+        className="home-landing__banner"
+        src="/images/home-banner.png"
+        alt=""
+        aria-hidden="true"
+        width={769}
+        height={768}
+      />
     </section>
   );
 }

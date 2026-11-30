@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import { Alert, Button, VariantType } from "@gouvfr-lasuite/cunningham-react";
-import { Spinner } from "@gouvfr-lasuite/ui-kit";
+import { Alert, Button, VariantType } from "@gouvfr-lasuite/ui-components";
+import { Spinner } from "@gouvfr-lasuite/ui-components";
 import { ApiError } from "@/features/api/client";
 import { userFacingError } from "@/features/utils/user-facing-error";
 import { useDepositSpace } from "@/features/deposits/api/useDepositSpace";

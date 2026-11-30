@@ -5,17 +5,16 @@ import {
   Button,
   Tooltip,
   VariantType,
-} from "@gouvfr-lasuite/cunningham-react";
-import { Spinner } from "@gouvfr-lasuite/ui-kit";
+} from "@gouvfr-lasuite/ui-components";
+import { FileIcon, Spinner } from "@gouvfr-lasuite/ui-components";
 import {
   CheckmarkShield,
-  Doc,
   FileError,
   Retry,
   Trash,
   Warning,
   WarningFilled,
-} from "@gouvfr-lasuite/ui-kit/icons";
+} from "@gouvfr-lasuite/ui-components/icons";
 import type { DepositReceipt } from "@/features/api/types";
 import { useConfig } from "@/features/providers/config";
 import {
@@ -162,7 +161,11 @@ export function DepositUpload({
             ) : df.state === "error" ? (
               <FileError />
             ) : (
-              <Doc />
+              <FileIcon
+                file={{ title: df.name, mimetype: df.mimeType }}
+                type="normal"
+                size={28}
+              />
             );
             return (
               <FileItem
@@ -271,9 +274,11 @@ export function DepositUpload({
                   </>
                 }
                 action={
-                  <button
+                  <Button
                     type="button"
-                    className="transfer-form__file-action"
+                    color="neutral"
+                    variant="tertiary"
+                    icon={<Trash />}
                     onClick={() => {
                       setFileError(null);
                       setSubmitError(null);
@@ -282,9 +287,7 @@ export function DepositUpload({
                     disabled={draft.isFinalizing}
                     aria-label={t("Delete")}
                     title={t("Delete")}
-                  >
-                    <Trash />
-                  </button>
+                  />
                 }
               />
             );
