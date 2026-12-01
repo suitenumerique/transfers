@@ -43,14 +43,18 @@ function useDriveRelayAvailable(apiUrl: string | null) {
       try {
         const response = await fetch(
           `${apiUrl}/sdk-relay/events/${crypto.randomUUID()}/`,
-          { credentials: "omit" },
+          // A stalled connection counts as unavailable instead of leaving
+          // the buttons disabled.
+          { credentials: "omit", signal: AbortSignal.timeout(5000) },
         );
         return response.ok;
       } catch {
         return false;
       }
     },
-    staleTime: Infinity,
+    // Checked again after a minute (on remount or tab focus): Drive may go
+    // down or come back while the page stays open.
+    staleTime: 60_000,
     retry: false,
   });
 }
