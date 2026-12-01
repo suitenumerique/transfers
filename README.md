@@ -284,7 +284,7 @@ Instances can optionally allow users to attach files from a [Drive](https://gith
 | `DRIVE_SDK_URL` | No | `/sdk` | Path (or absolute URL) to the Drive SDK endpoint |
 | `DRIVE_API_URL` | No | `/api/v1.0` | Path (or absolute URL) to the Drive API |
 | `DRIVE_APP_NAME` | No | `Drive` | Display name shown in UI labels |
-| `TRANSFERS_FRONTEND_DRIVE_ORIGIN` | Yes | _(empty)_ | Frontend (Caddy) variable: origin of `DRIVE_BASE_URL`, added to the CSP `connect-src` so the picker can poll the Drive relay |
+| `TRANSFERS_FRONTEND_DRIVE_ORIGIN` | Yes | _(empty)_ | Frontend (Caddy) variable: origin of `DRIVE_BASE_URL`, added to the CSP `connect-src` so the picker can poll the Drive relay. If `DRIVE_API_URL` is an absolute URL on another origin, list that origin too (space-separated) |
 | `DRIVE_IMPORT_ALLOW_PRIVATE_NETWORKS` | No | `False` (`True` in Development) | Let server-side Drive imports reach private / loopback addresses. Leave off in production |
 
 Server-side imports (`source_url`) are fetched by the worker, so they are

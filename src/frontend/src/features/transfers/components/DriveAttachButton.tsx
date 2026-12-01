@@ -32,8 +32,9 @@ function joinUrl(base: string, path: string): string {
 
 // Drive serves a 404 picker page when SDK_ENABLED is off (its default since
 // Drive 0.25), and its relay is unreadable from our origin unless listed in
-// SDK_CORS_ALLOWED_ORIGINS. Probing the relay once tells both cases apart
-// from a working picker before a click opens the popup.
+// SDK_CORS_ALLOWED_ORIGINS. Probing the relay tells both cases apart from a
+// working picker before a click opens the popup (opened at once, never after
+// an await, to keep the click's user activation).
 function useDriveRelayAvailable(apiUrl: string | null) {
   return useQuery({
     queryKey: ["drive-sdk-relay", apiUrl],
@@ -89,6 +90,8 @@ export function DriveAttachButton({
       onError?.(
         t("The {{app}} file picker is not available.", { app: drive.app_name }),
       );
+      // Checked again, so the next click can open it.
+      void relay.refetch();
       return;
     }
     setBusy(true);
@@ -162,7 +165,7 @@ export function DriveAttachButton({
         size="small"
         className="drive-attach-link"
         onClick={handleClick}
-        disabled={disabled || busy}
+        disabled={disabled || busy || relay.isFetching}
         icon={<FolderDrive />}
       >
         {/* Default children rely on the translation files, which all ship
@@ -183,7 +186,7 @@ export function DriveAttachButton({
       color="neutral"
       size="small"
       onClick={handleClick}
-      disabled={disabled || busy}
+      disabled={disabled || busy || relay.isFetching}
       icon={<FolderDrive />}
     >
       {t("Attach from {{app}}", { app: drive.app_name })}
