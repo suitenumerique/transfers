@@ -53,6 +53,16 @@ describe("Caddyfile CSP", () => {
     expect(csp["img-src"]).toContain(API_ORIGIN);
   });
 
+  it("allows the Drive origin the picker polls", () => {
+    expect(policy()["connect-src"]).toContain(
+      "{$TRANSFERS_FRONTEND_DRIVE_ORIGIN}",
+    );
+  });
+
+  it("lets pdf.js read the local file the sender previews", () => {
+    expect(policy()["connect-src"].split(" ")).toContain("blob:");
+  });
+
   it("keeps deployment-specific hosts out of the policy", () => {
     // The widget is opt-in and configured per deployment. Hardcoding an
     // operator's hosts here ships them to every self-hosted instance.

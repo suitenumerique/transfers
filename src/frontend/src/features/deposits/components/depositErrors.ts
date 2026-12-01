@@ -24,6 +24,8 @@ export function depositErrorMessage(err: unknown): string {
       return t("Sending files without an account is not available here.");
     case "expired":
       return t("This code has expired. Ask for a new one.");
+    case "too_many_attempts":
+      return t("Too many wrong codes. Ask for a new one.");
     case "session":
       return t(
         "Your deposit session has ended. Your files may already have been sent: check your email for a confirmation before starting again.",

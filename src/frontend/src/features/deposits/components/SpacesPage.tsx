@@ -7,8 +7,8 @@ import {
   Checkbox,
   Input,
   VariantType,
-} from "@gouvfr-lasuite/cunningham-react";
-import { Plus } from "@gouvfr-lasuite/ui-kit/icons";
+} from "@gouvfr-lasuite/ui-components";
+import { Plus } from "@gouvfr-lasuite/ui-components/icons";
 import { useConfig } from "@/features/providers/config";
 import {
   generateTransferKey,

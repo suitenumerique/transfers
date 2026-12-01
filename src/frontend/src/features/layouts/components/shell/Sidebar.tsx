@@ -4,8 +4,8 @@ import { useTranslation } from "react-i18next";
 // The active transfer id is read from the matched route params to highlight
 // the corresponding row; navigation itself uses TanStack Router's Link so the
 // URL bar updates via client-side navigation.
-import { Button } from "@gouvfr-lasuite/cunningham-react";
-import { ChevronDown, Folder, More, Plus, QuestionMark, XMark, Zoom } from "@gouvfr-lasuite/ui-kit/icons";
+import { Button } from "@gouvfr-lasuite/ui-components";
+import { ChevronDown, Folder, More, Plus, QuestionMark, XMark, Zoom } from "@gouvfr-lasuite/ui-components/icons";
 import type { DepositSpace } from "@/features/api/types";
 import { useDepositSpaces } from "@/features/deposits/api/useDepositSpaces";
 import { spaceIsOpen } from "@/features/deposits/spaces";

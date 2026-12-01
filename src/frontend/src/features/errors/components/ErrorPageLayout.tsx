@@ -1,7 +1,7 @@
 import { type PropsWithChildren } from "react";
 import { Link } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import { MainLayout as UIKitLayout } from "@gouvfr-lasuite/ui-kit";
+import { MainLayout as UIKitLayout } from "@gouvfr-lasuite/ui-components";
 import { Gaufre } from "@/features/layouts/components/gaufre";
 
 export function ErrorPageLayout({ children }: PropsWithChildren) {
