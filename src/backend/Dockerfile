@@ -1,8 +1,8 @@
 # ---- Base OS ----
-FROM debian:trixie-slim@sha256:a72b4433de1cf7d6bae0c4cee74d0547f58601a643b3375f070c51600d63b6b2 AS base
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS base
 
 # Bump this to force an update of the apt repositories
-ENV MIN_UPDATE_DATE="2026-11-16"
+ENV MIN_UPDATE_DATE="2026-12-01"
 
 RUN <<EOR
 apt-get update
@@ -196,7 +196,7 @@ RUN mkdir -p /shared-libs/usr/lib /shared-libs/usr/share/misc && \
 # ---- Distroless production runtime ----
 # Uses cc-debian13 (C runtime only) + python-build-standalone from uv.
 # Debug with: docker run --entrypoint='' gcr.io/distroless/cc-debian13:debug-nonroot sh
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:cb87acc574abe719b6e5c547384defa2f7b1f24af9605d3f618cf852495d8be2 AS runtime-distroless-prod
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2 AS runtime-distroless-prod
 # Not derived from ``base``, so it does not inherit the variable above.
 ARG DATA_DIR=/data
 ENV DJANGO_DATA_DIR=${DATA_DIR}
