@@ -47,7 +47,9 @@ export function useLocalPreview() {
       onClose={close}
       openedFileId={current.id}
       onChangeFile={(file) => {
-        if (file) setOpened({ ...opened, currentId: file.id });
+        if (file && file.id !== opened.currentId) {
+          setOpened({ ...opened, currentId: file.id });
+        }
       }}
       files={opened.files.map((f) => ({
         id: f.id,

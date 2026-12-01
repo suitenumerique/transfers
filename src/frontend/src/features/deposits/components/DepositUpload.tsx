@@ -100,7 +100,8 @@ export function DepositUpload({
       return;
     }
     const total =
-      draft.files.reduce((sum, f) => sum + stored(f.total), 0) +
+      // ``size``, not ``total``: total turns encrypted once uploading starts.
+      draft.files.reduce((sum, f) => sum + stored(f.size), 0) +
       newFiles.reduce((sum, f) => sum + stored(f.size), 0);
     if (total > maxDepositSize) {
       setFileError(
