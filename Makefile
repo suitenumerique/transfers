@@ -292,6 +292,12 @@ test-front-distroless: build-front-distroless ## build and smoke-test the fronte
 	@bin/smoke-test-front transfers-frontend-distroless
 .PHONY: test-front-distroless
 
+# -- Release
+
+release: ## create a release branch (asks for the version, see CONTRIBUTING.md)
+	@bin/release.py
+.PHONY: release
+
 # -- Misc
 
 clean: ## restore repository state as it was freshly cloned
