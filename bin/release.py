@@ -39,7 +39,7 @@ RELEASE_KINDS = {"p": "patch", "m": "minor", "mj": "major"}
 ReleaseKind = Literal["p", "m", "mj"]
 SEMVER_PATTERN = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 UNRELEASED_PATTERN = re.compile(
-    r"## \[Unreleased\]\s*\n(.*?)(?=\n## \[|\n\[unreleased\]:|\Z)", re.DOTALL
+    r"## \[Unreleased\][ \t]*\n(.*?)(?=\n## \[|\n\[unreleased\]:|\Z)", re.DOTALL
 )
 
 
@@ -56,6 +56,11 @@ def check_git_status() -> str | None:
     branch = run(["git", "branch", "--show-current"], capture=True)
     if branch != "main":
         return f"Not on main branch (currently on '{branch}')"
+    run(["git", "fetch", "--quiet", "--tags", "origin"])
+    if run(["git", "rev-parse", "HEAD"], capture=True) != run(
+        ["git", "rev-parse", "origin/main"], capture=True
+    ):
+        return "Local main differs from origin/main"
     return None
 
 
@@ -66,15 +71,10 @@ def get_current_version() -> str | None:
 
 
 def get_latest_tag() -> str | None:
-    """Return the most recent vX.Y.Z tag reachable from HEAD, without the v."""
-    try:
-        tag = run(
-            ["git", "describe", "--tags", "--abbrev=0", "--match", "v*"],
-            capture=True,
-        )
-    except subprocess.CalledProcessError:
-        return None
-    return tag.removeprefix("v")
+    """Return the highest vX.Y.Z tag, without the v."""
+    tags = run(["git", "tag", "--list", "v*"], capture=True).split()
+    versions = [t[1:] for t in tags if SEMVER_PATTERN.match(t[1:])]
+    return max(versions, key=semver_key, default=None)
 
 
 def semver_key(version: str) -> tuple[int, int, int]:
@@ -203,10 +203,11 @@ def create_release(version: str, kind: ReleaseKind, dry_run: bool) -> None:
 Next steps:
 - Open the PR: {REPO_URL}/compare/{branch}
 - After the merge, tag main with the changelog section as the message:
-    git checkout main && git pull
-    bin/release.py --notes {version} > /tmp/notes-{version}
-    git tag -s v{version} -F /tmp/notes-{version}
-    git push origin v{version}
+    git switch main && git pull --ff-only origin main \\
+      && test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" \\
+      && bin/release.py --notes {version} > /tmp/notes-{version} \\
+      && git tag -s v{version} -F /tmp/notes-{version} \\
+      && git push origin v{version}
   The tag publishes the backend and frontend images.
 """
     )
@@ -253,6 +254,8 @@ def main() -> None:
         if version:
             sys.stdout.write(f"❌ Invalid version '{version}' (expected X.Y.Z)\n")
         version = input("Release version (X.Y.Z): ").strip()
+    if base and semver_key(version) <= semver_key(base):
+        sys.exit(f"❌ Version {version} is not greater than {base}")
 
     if not unreleased_entries():
         sys.stdout.write("⚠️  The CHANGELOG [Unreleased] section is empty\n")
