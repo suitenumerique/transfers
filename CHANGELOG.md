@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-02
+
 ### Added
 
 - ✨(deposits) let agents receive files from people without an account:
@@ -145,7 +147,8 @@ and this project adheres to
 Earlier releases (0.1.0, 0.2.0, 0.3.1 to 0.3.3, 0.4.0) have no release
 notes. See their git tags.
 
-[unreleased]: https://github.com/suitenumerique/transfers/compare/v0.5.3...main
+[unreleased]: https://github.com/suitenumerique/transfers/compare/v0.6.0...main
+[0.6.0]: https://github.com/suitenumerique/transfers/compare/v0.5.3...v0.6.0
 [0.5.3]: https://github.com/suitenumerique/transfers/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/suitenumerique/transfers/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/suitenumerique/transfers/compare/v0.5.0...v0.5.1
