@@ -8,6 +8,12 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Security
+
+- 🔒(deps) bump Django to 5.2.20 (CVE-2026-132092, CVE-2026-124827,
+  CVE-2026-115868, CVE-2026-125673, CVE-2026-119642, CVE-2026-127929,
+  CVE-2026-132809), with the fixes of 5.2.18 and 5.2.19
+
 ## [0.6.0] - 2026-12-02
 
 ### Added
