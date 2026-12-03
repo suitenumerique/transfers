@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-03
+
 ### Security
 
 - 🔒(deps) bump Django to 5.2.20 (CVE-2026-132092, CVE-2026-124827,
@@ -153,7 +155,8 @@ and this project adheres to
 Earlier releases (0.1.0, 0.2.0, 0.3.1 to 0.3.3, 0.4.0) have no release
 notes. See their git tags.
 
-[unreleased]: https://github.com/suitenumerique/transfers/compare/v0.6.0...main
+[unreleased]: https://github.com/suitenumerique/transfers/compare/v0.6.1...main
+[0.6.1]: https://github.com/suitenumerique/transfers/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/suitenumerique/transfers/compare/v0.5.3...v0.6.0
 [0.5.3]: https://github.com/suitenumerique/transfers/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/suitenumerique/transfers/compare/v0.5.1...v0.5.2
