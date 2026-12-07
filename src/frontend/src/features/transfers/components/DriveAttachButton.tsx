@@ -55,6 +55,8 @@ function useDriveRelayAvailable(apiUrl: string | null) {
     // Checked again after a minute (on remount or tab focus): Drive may go
     // down or come back while the page stays open.
     staleTime: 60_000,
+    // Off app-wide (routes/__root.tsx), wanted here.
+    refetchOnWindowFocus: true,
     retry: false,
   });
 }
