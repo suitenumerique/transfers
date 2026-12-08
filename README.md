@@ -1,4 +1,8 @@
-# Transfers
+<p align="center">
+  <a href="https://github.com/suitenumerique/st-transfers">
+    <img alt="Transfers" src="/docs/assets/readme-banner.png" width="100%" />
+  </a>
+</p>
 
 Sovereign file transfer service for La Suite territoriale.
 
