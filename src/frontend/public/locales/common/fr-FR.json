@@ -355,5 +355,18 @@
   "Files can't be sent to this address here. Example of an accepted address: {{example}}": "Impossible d'envoyer des fichiers à cette adresse ici. Exemple d'adresse acceptée : {{example}}",
   "The agent you are sending files to, e.g. {{example}}.": "L'agent à qui vous envoyez des fichiers, par exemple {{example}}.",
   "Close the link after the next deposit": "Fermer le lien après le prochain dépôt",
-  "Too many wrong codes. Ask for a new one.": "Trop de codes erronés. Demandez-en un nouveau."
+  "Too many wrong codes. Ask for a new one.": "Trop de codes erronés. Demandez-en un nouveau.",
+  "Open {{name}} in {{app}}": "Ouvrir {{name}} dans {{app}}",
+  "Open in {{app}}": "Ouvrir dans {{app}}",
+  "Save {{name}} to {{app}}": "Enregistrer {{name}} dans {{app}}",
+  "Saving to {{app}}…": "Enregistrement dans {{app}}…",
+  "Save to {{app}}": "Enregistrer dans {{app}}",
+  "Save all to {{app}}": "Tout enregistrer dans {{app}}",
+  "Sign in again": "Se reconnecter",
+  "Sign in again to save files to {{app}}.": "Reconnectez-vous pour enregistrer des fichiers dans {{app}}.",
+  "{{app}} refused {{name}}: file type not allowed, or storage full.": "{{app}} a refusé {{name}} : type de fichier non autorisé, ou espace de stockage plein.",
+  "{{name}} could not be saved to {{app}}. Try again.": "{{name}} n'a pas pu être enregistré dans {{app}}. Réessayez.",
+  "{{name}} saved to {{app}}, in My files.": "{{name}} est enregistré dans {{app}}, dans Mes fichiers.",
+  "{{count}} files saved to {{app}}, in My files.": "{{count}} fichiers sont enregistrés dans {{app}}, dans Mes fichiers.",
+  "Open": "Ouvrir"
 }

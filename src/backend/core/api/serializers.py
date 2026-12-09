@@ -11,8 +11,8 @@ from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
 from core import models
-from core.enums import SharingMode
-from core.services import deposits, encryption, safe_http
+from core.enums import DriveExportStatus, SharingMode
+from core.services import deposits, drive, encryption, safe_http
 from core.services.recipient_activity import activity_by_recipient
 from core.templatetags.humanize_size import humanize_size
 
@@ -954,3 +954,20 @@ class DepositReceiptSerializer(serializers.ModelSerializer):
 
     def get_total_size(self, obj) -> int:
         return sum(f.plaintext_size or f.size for f in obj.files.all())
+
+
+class DriveExportSerializer(serializers.ModelSerializer):
+    """A file copy into the user's Drive, as the download page polls it."""
+
+    file_id = serializers.UUIDField(source="transfer_file_id", read_only=True)
+    drive_url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = models.DriveExport
+        fields = ["id", "file_id", "status", "error", "drive_url"]
+        read_only_fields = fields
+
+    def get_drive_url(self, obj) -> str | None:
+        if obj.status != DriveExportStatus.DONE:
+            return None
+        return drive.item_url(obj.drive_item_id)

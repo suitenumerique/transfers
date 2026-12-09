@@ -4,6 +4,7 @@ import json
 import logging
 import secrets
 from datetime import timedelta
+from urllib.parse import parse_qs, urlsplit
 
 from django.conf import settings
 from django.core.mail import get_connection
@@ -19,6 +20,7 @@ from dramatiq_crontab import cron
 from core.enums import (
     ActorType,
     DeactivationReason,
+    DriveExportStatus,
     ScanStatus,
     TransferEventType,
     TransferStatus,
@@ -26,6 +28,7 @@ from core.enums import (
 from core.models import (
     DepositChallenge,
     DepositSpace,
+    DriveExport,
     Transfer,
     TransferDraft,
     TransferEvent,
@@ -879,3 +882,68 @@ def purge_deposit_challenges_task():
     ).delete()
     if deleted:
         logger.info("Purged %d deposit challenge(s).", deleted)
+
+
+def _drive_upload_headers(upload_url: str, mime_type: str) -> dict:
+    headers = {"Content-Type": mime_type or "application/octet-stream"}
+    signed = parse_qs(urlsplit(upload_url).query).get("X-Amz-SignedHeaders", [""])[0]
+    if "x-amz-acl" in signed.split(";"):
+        headers["x-amz-acl"] = settings.DRIVE_UPLOAD_ACL
+    return headers
+
+
+# Same budget as a Drive import: a 20 GB file can take over an hour. No
+# retry: the presigned URL expires about a minute after its creation.
+@dramatiq.actor(time_limit=2 * 60 * 60 * 1000, max_retries=0)
+def save_file_to_drive_task(export_id):
+    """Decrypt a transfer file and PUT it on the presigned URL Drive gave.
+
+    Leaves the export UPLOADED: the user's next request closes the upload
+    on Drive, because only a request carries their OIDC access token.
+    """
+    claimed = DriveExport.objects.filter(
+        id=export_id, status=DriveExportStatus.PENDING
+    ).update(status=DriveExportStatus.UPLOADING, updated_at=timezone.now())
+    if not claimed:
+        return
+    export = DriveExport.objects.select_related("transfer_file__transfer").get(
+        id=export_id
+    )
+    upload_url = export.upload_url
+    DriveExport.objects.filter(id=export_id).update(upload_url="")
+    transfer_file = export.transfer_file
+    transfer = transfer_file.transfer
+
+    body = None
+    try:
+        body = s3.open_object(transfer_file.s3_key)
+        reader = encryption.DecryptingReader(
+            body,
+            encryption.decode_key(transfer.encryption_key),
+            transfer_file.id,
+            transfer.encryption_chunk_size,
+            transfer_file.plaintext_size,
+        )
+        response = requests.put(
+            upload_url,
+            data=reader,
+            headers=_drive_upload_headers(upload_url, transfer_file.mime_type),
+            timeout=(10, 300),
+        )
+        response.raise_for_status()
+    except Exception:
+        sentry_sdk.capture_exception()
+        logger.exception("Drive export %s failed", export_id)
+        DriveExport.objects.filter(id=export_id).update(
+            status=DriveExportStatus.FAILED,
+            error="upload_failed",
+            updated_at=timezone.now(),
+        )
+        return
+    finally:
+        if body is not None:
+            body.close()
+
+    DriveExport.objects.filter(id=export_id).update(
+        status=DriveExportStatus.UPLOADED, updated_at=timezone.now()
+    )

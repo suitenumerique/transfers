@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Button, FileIcon, FilePreview, Input, Modal, ModalSize, Tooltip, VariantType } from "@gouvfr-lasuite/ui-components";
-import { Checkmark, CheckmarkShield, Copy, Download, Eye, Globe, Lock, Warning } from "@gouvfr-lasuite/ui-components/icons";
+import { Checkmark, CheckmarkShield, Copy, Download, ExternalLink, Eye, FolderDrive, Globe, Lock, Warning } from "@gouvfr-lasuite/ui-components/icons";
 import type { DownloadTransferFull, ScanStatus } from "@/features/api/types";
+import { loginAndReturn, useAuth } from "@/features/auth";
+import { useConfig } from "@/features/providers/config";
 import { formatFileSize } from "@/features/utils/string-helper";
 import { RelativeDate } from "@/features/ui/components/relative-date";
+import { addToast, ToasterItem } from "@/features/ui/components/toaster";
 import { downloadFile, downloadFileInIframe } from "../api/useDownload";
+import { useDriveSave, type DriveSaveFailure } from "../api/useDriveSave";
 import {
   ensureEncryptionServiceWorker,
   onDownloadNotice,
@@ -563,6 +567,152 @@ export function DownloadView({
   const openPreview = async (file: (typeof transfer.files)[number]) => {
     if (await refreshKeyForClick()) setPreviewedId(file.id);
   };
+
+  // The backend decrypts the file for Drive, so it needs the key: never for
+  // a confidential transfer.
+  const drive = useConfig().DRIVE;
+  const { user } = useAuth();
+  const canSaveToDrive =
+    !!drive?.save_enabled &&
+    !!user &&
+    !transfer.confidential &&
+    !!transfer.encryption_key;
+  const onDriveFailure = (fileId: string, failure: DriveSaveFailure) => {
+    if (!drive) return;
+    const name = transfer.files.find((f) => f.id === fileId)?.filename ?? "";
+    if (failure === "reauth") {
+      addToast(
+        <ToasterItem
+          type="warning"
+          actions={[
+            {
+              label: t("Sign in again"),
+              showLabel: true,
+              onClick: () => loginAndReturn(),
+            },
+          ]}
+        >
+          {t("Sign in again to save files to {{app}}.", {
+            app: drive.app_name,
+          })}
+        </ToasterItem>,
+        { autoClose: 10_000, toastId: "drive-reauth" },
+      );
+      return;
+    }
+    addToast(
+      <ToasterItem type="error">
+        {failure === "rejected"
+          ? t(
+              "{{app}} refused {{name}}: file type not allowed, or storage full.",
+              { app: drive.app_name, name },
+            )
+          : t("{{name}} could not be saved to {{app}}. Try again.", {
+              app: drive.app_name,
+              name,
+            })}
+      </ToasterItem>,
+      { toastId: `drive-${fileId}` },
+    );
+  };
+  const { states: driveStates, save: saveToDrive } = useDriveSave(
+    token,
+    recipientToken,
+    onDriveFailure,
+  );
+  const saveToDriveAndNotify = async (fileIds: string[]) => {
+    const saved = await saveToDrive(fileIds);
+    if (!drive || saved.length === 0) return;
+    const single =
+      saved.length === 1
+        ? transfer.files.find((f) => f.id === saved[0].fileId)
+        : undefined;
+    addToast(
+      <ToasterItem
+        actions={
+          single
+            ? [
+                {
+                  label: t("Open"),
+                  showLabel: true,
+                  onClick: () =>
+                    window.open(saved[0].url, "_blank", "noopener,noreferrer"),
+                },
+              ]
+            : []
+        }
+      >
+        {single
+          ? t("{{name}} saved to {{app}}, in My files.", {
+              name: single.filename,
+              app: drive.app_name,
+            })
+          : t("{{count}} files saved to {{app}}, in My files.", {
+              count: saved.length,
+              app: drive.app_name,
+            })}
+      </ToasterItem>,
+    );
+  };
+  const anyDriveSaving = [...driveStates.values()].some(
+    (s) => s.kind === "saving",
+  );
+  const driveUnsavedIds = downloadableFiles
+    .filter((f) => {
+      const kind = driveStates.get(f.id)?.kind;
+      return kind !== "done" && kind !== "saving";
+    })
+    .map((f) => f.id);
+  const saveAllToDrive = () =>
+    confirmFirst(
+      driveUnsavedIds,
+      () => void saveToDriveAndNotify(driveUnsavedIds),
+    );
+  const driveAction = (
+    file: (typeof transfer.files)[number],
+    downloadable: boolean,
+  ) => {
+    if (!canSaveToDrive || !drive) return null;
+    const state = driveStates.get(file.id);
+    if (state?.kind === "done") {
+      return (
+        <Button
+          color="neutral"
+          variant="tertiary"
+          icon={<ExternalLink />}
+          href={state.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label={t("Open {{name}} in {{app}}", {
+            name: file.filename,
+            app: drive.app_name,
+          })}
+          title={t("Open in {{app}}", { app: drive.app_name })}
+        />
+      );
+    }
+    const saving = state?.kind === "saving";
+    return (
+      <Button
+        color="neutral"
+        variant="tertiary"
+        icon={saving ? <ButtonSpinner /> : <FolderDrive />}
+        disabled={!downloadable || expired || saving}
+        onClick={() =>
+          confirmFirst([file.id], () => void saveToDriveAndNotify([file.id]))
+        }
+        aria-label={t("Save {{name}} to {{app}}", {
+          name: file.filename,
+          app: drive.app_name,
+        })}
+        title={
+          saving
+            ? t("Saving to {{app}}…", { app: drive.app_name })
+            : t("Save to {{app}}", { app: drive.app_name })
+        }
+      />
+    );
+  };
   const downloadAll = () =>
     confirmFirst(downloadableFiles.map((f) => f.id), downloadAllNow);
   const downloadAllNow = () => {
@@ -882,6 +1032,7 @@ export function DownloadView({
                         title={t("Preview")}
                       />
                     )}
+                    {driveAction(file, downloadable)}
                     <Button
                       color="neutral"
                       variant="tertiary"
@@ -1008,6 +1159,21 @@ export function DownloadView({
                 : (isEncrypted && encryptionState === "loading") || anyPreparing
                   ? t("Preparing your download…")
                   : t("Download all")}
+            </Button>
+          )}
+          {canSaveToDrive && drive && downloadableFiles.length > 0 && (
+            <Button
+              color="neutral"
+              variant="secondary"
+              icon={anyDriveSaving ? <ButtonSpinner /> : <FolderDrive />}
+              onClick={saveAllToDrive}
+              disabled={
+                expired || anyDriveSaving || driveUnsavedIds.length === 0
+              }
+            >
+              {anyDriveSaving
+                ? t("Saving to {{app}}…", { app: drive.app_name })
+                : t("Save all to {{app}}", { app: drive.app_name })}
             </Button>
           )}
           {actions}

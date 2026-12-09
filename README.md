@@ -54,6 +54,7 @@ Abuse limits:
 | `THROTTLE_USER_OUTBOUND_RECIPIENTS` | `200/day` | Invitation emails one agent may trigger per sliding period, all transfers together (finalize answers 429 past it). `count/period` with period `minute`, `hour` or `day`; empty to disable |
 | `API_DRAFT_ADD_FILE_THROTTLE_RATE` | `300/hour` | Files an agent may attach (browser uploads and Drive imports) |
 | `API_TRANSFER_RESEND_THROTTLE_RATE` | `30/hour` | Invitation re-sends per agent |
+| `API_DRIVE_SAVE_THROTTLE_RATE` | `100/hour` | Files a signed-in user may save to Drive |
 | `API_PUBLIC_DOWNLOAD_THROTTLE_RATE` | `1000/hour` | Download page + file URL calls per visitor IP (per user when signed in) |
 
 Throttle counters live in the default cache (Redis in production).
@@ -302,6 +303,46 @@ CORS_ALLOWED_ORIGINS=[..., "https://transferts.example.gouv.fr"]
 SDK_CORS_ALLOWED_ORIGINS=[..., "https://transferts.example.gouv.fr"]
 CORS_ALLOW_CREDENTIALS=True
 ```
+
+### Drive (save received files)
+
+A signed-in recipient can save the files of a transfer to their Drive
+workspace, one by one or all at once. The files go to the root of "My
+files". The backend decrypts each file and uploads it to Drive in a worker,
+so confidential transfers are excluded: the backend does not have their key.
+
+The backend calls the Drive external API with the user's OIDC access token.
+It creates the item, a worker uploads the bytes to the presigned URL that
+Drive returns, and the next call from the page closes the upload.
+
+**Transfers side** — in addition to `DRIVE_BASE_URL`:
+
+| Variable | Required | Default | Description |
+|---|---|---|---|
+| `DRIVE_SAVE_ENABLED` | Yes | `False` | Show the "Save to Drive" buttons on the download page |
+| `OIDC_STORE_ACCESS_TOKEN` | Yes | `False` | Keep the OIDC access token in the session. Required by `DRIVE_SAVE_ENABLED` |
+| `DRIVE_UPLOAD_ACL` | No | `private` | Must equal `AWS_S3_UPLOAD_ACL` on Drive. Sent with the upload when Drive signs an ACL |
+| `API_DRIVE_SAVE_THROTTLE_RATE` | No | `100/hour` | Files a user may save to Drive |
+
+When the access token expires and cannot be refreshed, the page asks the
+user to sign in again.
+
+**Drive side** — enable the resource server and accept the Transfers OIDC
+client as an audience
+([Drive documentation](https://github.com/suitenumerique/drive/blob/main/docs/resource_server.md)):
+
+```env
+OIDC_RESOURCE_SERVER_ENABLED=True
+OIDC_OP_INTROSPECTION_ENDPOINT=...
+OIDC_RS_CLIENT_ID=...
+OIDC_RS_CLIENT_SECRET=...
+OIDC_RS_ALLOWED_AUDIENCES=[..., "<OIDC_RP_CLIENT_ID of Transfers>"]
+```
+
+The default `EXTERNAL_API` of Drive already allows the `create` and
+`upload_ended` actions on items. Drive signs the upload URL for
+`AWS_S3_UPLOAD_POLICY_EXPIRATION` seconds (60 by default): the worker must
+start the upload in that time, so keep the worker queue short.
 
 Both CORS lists are required: `CORS_ALLOWED_ORIGINS` covers the HTTP fetch to download file bytes, `SDK_CORS_ALLOWED_ORIGINS` covers the postMessage channel used by the picker SDK.
 
