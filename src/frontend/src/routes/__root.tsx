@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 
 import { Auth } from "@/features/auth";
 import { ConfigProvider } from "@/features/providers/config";
+import { Toaster } from "@/features/ui/components/toaster";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -31,6 +32,7 @@ const RootShell = () => {
             <Outlet />
           </Auth>
         </ConfigProvider>
+        <Toaster />
       </CunninghamProvider>
       <ReactQueryDevtools initialIsOpen={false} buttonPosition="bottom-left" />
       <TanStackRouterDevtools position="bottom-right" />

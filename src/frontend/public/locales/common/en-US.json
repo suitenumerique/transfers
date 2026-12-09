@@ -354,5 +354,18 @@
   "Files can't be sent to this address here. Example of an accepted address: {{example}}": "Files can't be sent to this address here. Example of an accepted address: {{example}}",
   "The agent you are sending files to, e.g. {{example}}.": "The agent you are sending files to, e.g. {{example}}.",
   "Close the link after the next deposit": "Close the link after the next deposit",
-  "Too many wrong codes. Ask for a new one.": "Too many wrong codes. Ask for a new one."
+  "Too many wrong codes. Ask for a new one.": "Too many wrong codes. Ask for a new one.",
+  "Open {{name}} in {{app}}": "Open {{name}} in {{app}}",
+  "Open in {{app}}": "Open in {{app}}",
+  "Save {{name}} to {{app}}": "Save {{name}} to {{app}}",
+  "Saving to {{app}}…": "Saving to {{app}}…",
+  "Save to {{app}}": "Save to {{app}}",
+  "Save all to {{app}}": "Save all to {{app}}",
+  "Sign in again": "Sign in again",
+  "Sign in again to save files to {{app}}.": "Sign in again to save files to {{app}}.",
+  "{{app}} refused {{name}}: file type not allowed, or storage full.": "{{app}} refused {{name}}: file type not allowed, or storage full.",
+  "{{name}} could not be saved to {{app}}. Try again.": "{{name}} could not be saved to {{app}}. Try again.",
+  "{{name}} saved to {{app}}, in My files.": "{{name}} saved to {{app}}, in My files.",
+  "{{count}} files saved to {{app}}, in My files.": "{{count}} files saved to {{app}}, in My files.",
+  "Open": "Open"
 }

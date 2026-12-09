@@ -419,6 +419,18 @@ class Base(Configuration):
         "app_name": os.environ.get("DRIVE_APP_NAME", "Fichiers"),
     }
 
+    # Lets a signed-in recipient save transfer files to Drive. Drive must run
+    # its resource server and accept our OIDC client as an audience
+    # (OIDC_RS_ALLOWED_AUDIENCES), and OIDC_STORE_ACCESS_TOKEN must be on.
+    DRIVE_SAVE_ENABLED = values.BooleanValue(
+        False, environ_name="DRIVE_SAVE_ENABLED", environ_prefix=None
+    )
+    # Must equal Drive's AWS_S3_UPLOAD_ACL: sent with the upload when Drive
+    # signs an ACL in its presigned URL.
+    DRIVE_UPLOAD_ACL = values.Value(
+        "private", environ_name="DRIVE_UPLOAD_ACL", environ_prefix=None
+    )
+
     # Drive imports are fetched server-side, and every hop (Drive's
     # permalink usually redirects to its object storage) must resolve to a
     # public address. Dev turns this on: Drive and its storage sit on the
@@ -568,6 +580,13 @@ class Base(Configuration):
             "transfer_resend": values.Value(
                 default="30/hour",
                 environ_name="API_TRANSFER_RESEND_THROTTLE_RATE",
+                environ_prefix=None,
+            ),
+            # Saving transfer files to Drive, per user: each save streams the
+            # file through a worker.
+            "drive_save": values.Value(
+                default="100/hour",
+                environ_name="API_DRIVE_SAVE_THROTTLE_RATE",
                 environ_prefix=None,
             ),
             # Public download page and file URLs, keyed per IP for visitors.
@@ -785,6 +804,10 @@ class Base(Configuration):
     OIDC_REDIRECT_ALLOWED_HOSTS = values.ListValue(
         default=[], environ_name="OIDC_REDIRECT_ALLOWED_HOSTS", environ_prefix=None
     )
+    # Drive saves call Drive with the user's access token (DRIVE_SAVE_ENABLED).
+    OIDC_STORE_ACCESS_TOKEN = values.BooleanValue(
+        default=False, environ_name="OIDC_STORE_ACCESS_TOKEN", environ_prefix=None
+    )
     OIDC_STORE_ID_TOKEN = values.BooleanValue(
         default=True, environ_name="OIDC_STORE_ID_TOKEN", environ_prefix=None
     )
@@ -958,6 +981,12 @@ class Base(Configuration):
             raise ValueError(
                 f"INBOX_RECIPIENT_EMAIL_REGEX is not a valid pattern: {err}"
             ) from err
+
+        if cls.DRIVE_SAVE_ENABLED and not cls.OIDC_STORE_ACCESS_TOKEN:
+            raise ImproperlyConfigured(
+                "DRIVE_SAVE_ENABLED requires OIDC_STORE_ACCESS_TOKEN: Drive "
+                "accepts the user's access token only."
+            )
 
         # Fail fast: scanning enabled but its endpoints/credentials unset would
         # otherwise surface only later, as silently-skipped scans in the worker.

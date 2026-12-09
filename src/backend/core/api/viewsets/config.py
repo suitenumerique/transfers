@@ -6,7 +6,7 @@ import rest_framework as drf
 from drf_spectacular.utils import OpenApiResponse, extend_schema
 from rest_framework.permissions import AllowAny
 
-from core.services import deposits
+from core.services import deposits, drive
 
 
 class ConfigView(drf.views.APIView):
@@ -74,6 +74,7 @@ class ConfigView(drf.views.APIView):
                 "sdk_url": drive_config.get("sdk_url", "/sdk"),
                 "api_url": drive_config.get("api_url", "/api/v1.0"),
                 "app_name": drive_config.get("app_name", "Drive"),
+                "save_enabled": drive.save_enabled(),
             }
 
         # Surface the LaGaufre widget only when both URLs are configured —

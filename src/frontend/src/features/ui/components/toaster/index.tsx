@@ -58,7 +58,7 @@ export const ToasterItem = ({
             variant="tertiary"
             size="small"
             icon={action.icon && <span className="material-icons">{action.icon}</span>}
-          >{action.showLabel || !action.icon && action.label}</Button>
+          >{(action.showLabel || !action.icon) && action.label}</Button>
         ))}
         {closeButton && (
           <Button

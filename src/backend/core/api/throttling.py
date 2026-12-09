@@ -75,3 +75,9 @@ class DepositPublicThrottle(_PerIPThrottle):
     """The public page of a deposit space."""
 
     scope = "deposit_public"
+
+
+class DriveSaveThrottle(UserRateThrottle):
+    """Saving transfer files to Drive: each save streams the file through a worker."""
+
+    scope = "drive_save"

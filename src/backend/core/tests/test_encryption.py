@@ -3,8 +3,10 @@ encryption used by Drive imports. The layout must match the browser's
 ``encryption.ts`` so a chunk encrypted here decrypts in the recipient SW."""
 
 import base64
+import io
 
 import pytest
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from core.services import encryption
@@ -120,3 +122,62 @@ class TestEncryptChunk:
         b = encryption.encrypt_chunk(key, b"same", "f", 1, 1)
         # Random IV each time ⇒ different ciphertext for identical input.
         assert a != b
+
+
+class TestDecryptingReader:
+    KEY = bytes(range(32))
+    FILE_ID = "4b0c7b4e-5b8f-4a4e-9a51-0f2b5b6a8c01"
+
+    def _ciphertext(self, plaintext: bytes, chunk_size: int) -> bytes:
+        parts = encryption.total_parts(len(plaintext), chunk_size)
+        return b"".join(
+            encryption.encrypt_chunk(
+                self.KEY,
+                plaintext[i * chunk_size : (i + 1) * chunk_size],
+                self.FILE_ID,
+                i + 1,
+                parts,
+            )
+            for i in range(parts)
+        )
+
+    def _reader(self, ciphertext: bytes, chunk_size: int, plaintext_size: int):
+        return encryption.DecryptingReader(
+            io.BytesIO(ciphertext), self.KEY, self.FILE_ID, chunk_size, plaintext_size
+        )
+
+    @pytest.mark.parametrize("size", [0, 1, 15, 16, 17, 48, 100])
+    def test_small_reads_rebuild_the_plaintext(self, size):
+        plaintext = bytes(i % 251 for i in range(size))
+        reader = self._reader(self._ciphertext(plaintext, 16), 16, size)
+        assert len(reader) == size
+        out = bytearray()
+        while block := reader.read(7):
+            out.extend(block)
+        assert bytes(out) == plaintext
+
+    def test_read_all(self):
+        plaintext = b"x" * 40
+        reader = self._reader(self._ciphertext(plaintext, 16), 16, 40)
+        assert reader.read(5) == b"xxxxx"
+        assert reader.read() == b"x" * 35
+        assert reader.read() == b""
+
+    def test_tampered_chunk_raises(self):
+        ciphertext = bytearray(self._ciphertext(b"y" * 40, 16))
+        ciphertext[-1] ^= 1
+        reader = self._reader(bytes(ciphertext), 16, 40)
+        with pytest.raises(InvalidTag):
+            reader.read()
+
+    def test_truncated_object_raises(self):
+        ciphertext = self._ciphertext(b"y" * 40, 16)
+        reader = self._reader(ciphertext[:-1], 16, 40)
+        with pytest.raises(ValueError):
+            reader.read()
+
+    def test_trailing_bytes_raise(self):
+        ciphertext = self._ciphertext(b"y" * 40, 16)
+        reader = self._reader(ciphertext + b"z", 16, 40)
+        with pytest.raises(ValueError):
+            reader.read()

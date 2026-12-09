@@ -7,6 +7,8 @@ export interface DriveConfig {
   sdk_url: string;
   api_url: string;
   app_name: string;
+  // Signed-in recipients may save non-confidential transfer files to Drive.
+  save_enabled: boolean;
 }
 
 export interface LaGaufreConfig {
