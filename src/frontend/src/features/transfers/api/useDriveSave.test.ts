@@ -24,9 +24,9 @@ describe("failureFromExport", () => {
   );
 
   it("tells a refusal by Drive from another failure", () => {
-    expect(failureFromExport(exp({ status: "failed", error: "rejected" }))).toBe(
-      "rejected",
-    );
+    expect(
+      failureFromExport(exp({ status: "failed", error: "rejected" })),
+    ).toBe("rejected");
     expect(
       failureFromExport(exp({ status: "failed", error: "upload_failed" })),
     ).toBe("error");
@@ -37,6 +37,11 @@ describe("failureFromError", () => {
   it("asks to sign in again on drive_reauth", () => {
     const error = new ApiError("x", 403, { reason: "drive_reauth" });
     expect(failureFromError(error)).toBe("reauth");
+  });
+
+  it("asks to open Drive when Drive refuses the account", () => {
+    const error = new ApiError("x", 409, { reason: "drive_account_refused" });
+    expect(failureFromError(error)).toBe("account_refused");
   });
 
   it("reports any other error", () => {

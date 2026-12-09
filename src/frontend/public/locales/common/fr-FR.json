@@ -368,5 +368,7 @@
   "{{name}} could not be saved to {{app}}. Try again.": "{{name}} n'a pas pu être enregistré dans {{app}}. Réessayez.",
   "{{name}} saved to {{app}}, in My files.": "{{name}} est enregistré dans {{app}}, dans Mes fichiers.",
   "{{count}} files saved to {{app}}, in My files.": "{{count}} fichiers sont enregistrés dans {{app}}, dans Mes fichiers.",
-  "Open": "Ouvrir"
+  "Open": "Ouvrir",
+  "Open {{app}}": "Ouvrir {{app}}",
+  "{{app}} did not accept your account. Open {{app}} once, then try again.": "{{app}} n'a pas accepté votre compte. Ouvrez {{app}} une première fois, puis réessayez."
 }

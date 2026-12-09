@@ -22,7 +22,13 @@ export type DriveSaveState = { kind: "saving" } | { kind: "done"; url: string };
 
 // "rejected": Drive refused the file (type not allowed, storage full).
 // "reauth": the Drive call needs a fresh sign-in (expired OIDC access token).
-export type DriveSaveFailure = "rejected" | "error" | "reauth";
+// "account_refused": Drive refused a valid token, usually because the user
+// never opened Drive.
+export type DriveSaveFailure =
+  | "rejected"
+  | "error"
+  | "reauth"
+  | "account_refused";
 
 export interface DriveSavedFile {
   fileId: string;
@@ -30,8 +36,18 @@ export interface DriveSavedFile {
 }
 
 const POLL_INTERVAL_MS = 2000;
+// Drive or the network can fail for a moment: the export stays open on the
+// backend, so polling it again is enough.
+const MAX_TRANSIENT_ERRORS = 5;
 
-const FAILURES: readonly string[] = ["rejected", "error", "reauth"];
+const FAILURES: readonly string[] = [
+  "rejected",
+  "error",
+  "reauth",
+  "account_refused",
+];
+// These fail every file the same way: stop the rest of the queue.
+const BLOCKING: readonly string[] = ["reauth", "account_refused"];
 
 function isFailure(outcome: string | null): outcome is DriveSaveFailure {
   return outcome !== null && FAILURES.includes(outcome);
@@ -43,12 +59,10 @@ export function failureFromExport(exp: DriveExport): DriveSaveFailure | null {
 }
 
 export function failureFromError(error: unknown): DriveSaveFailure {
-  if (
-    error instanceof ApiError &&
-    (error.body as { reason?: string } | undefined)?.reason === "drive_reauth"
-  ) {
-    return "reauth";
-  }
+  if (!(error instanceof ApiError)) return "error";
+  const reason = (error.body as { reason?: string } | undefined)?.reason;
+  if (reason === "drive_reauth") return "reauth";
+  if (reason === "drive_account_refused") return "account_refused";
   return "error";
 }
 
@@ -119,6 +133,7 @@ export function useDriveSave(
       setState(fileId, { kind: "saving" });
       const run = async (): Promise<DriveSaveFailure | string | null> => {
         let exp = await startSave(token, fileId, recipientToken);
+        let transientErrors = 0;
         while (mountedRef.current) {
           if (exp.status === "done" && exp.drive_url) {
             setState(fileId, { kind: "done", url: exp.drive_url });
@@ -127,7 +142,15 @@ export function useDriveSave(
           const failure = failureFromExport(exp);
           if (failure) return failure;
           await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
-          exp = await completeSave(exp.id);
+          try {
+            exp = await completeSave(exp.id);
+            transientErrors = 0;
+          } catch (error) {
+            const transient = failureFromError(error) === "error";
+            if (!transient || ++transientErrors >= MAX_TRANSIENT_ERRORS) {
+              throw error;
+            }
+          }
         }
         return null;
       };
@@ -148,7 +171,7 @@ export function useDriveSave(
 
   // One file after the other: Drive's upload URL expires about a minute
   // after the export starts, so an export must not wait in the worker queue
-  // behind another one. An expired session stops the rest of the queue.
+  // behind another one. A failure that hits every file stops the queue.
   const save = useCallback(
     async (fileIds: string[]): Promise<DriveSavedFile[]> => {
       const saved: DriveSavedFile[] = [];
@@ -156,7 +179,7 @@ export function useDriveSave(
       for (const [index, fileId] of fileIds.entries()) {
         if (!mountedRef.current) break;
         const outcome = await saveOne(fileId);
-        if (outcome === "reauth") {
+        if (outcome && BLOCKING.includes(outcome)) {
           for (const rest of fileIds.slice(index + 1)) setState(rest, null);
           break;
         }

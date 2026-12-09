@@ -1,6 +1,7 @@
 """Tests for saving transfer files to the user's Drive."""
 
 import base64
+from datetime import timedelta
 from unittest.mock import patch
 
 from django.conf import settings
@@ -11,6 +12,7 @@ import responses
 
 from core.enums import (
     ActorType,
+    DeactivationReason,
     DriveExportStatus,
     ScanStatus,
     TransferEventType,
@@ -168,6 +170,81 @@ class TestSaveToDrive:
         assert event.actor_id == deposit.owner.id
         assert event.payload["destination"] == "drive"
 
+    @responses.activate
+    def test_resumes_the_open_export(self, recipient_client, recipient, access_token):
+        transfer = _encrypted_transfer()
+        transfer_file = _file(transfer)
+        export = DriveExport.objects.create(
+            transfer_file=transfer_file,
+            user=recipient,
+            drive_item_id="drive-item-1",
+            status=DriveExportStatus.UPLOADED,
+        )
+
+        response = recipient_client.post(_save_url(transfer, transfer_file))
+
+        assert response.status_code == 202
+        assert response.data["id"] == str(export.id)
+        assert not responses.calls
+        assert DriveExport.objects.count() == 1
+
+    @responses.activate
+    def test_retries_after_closing_a_one_shot_link(
+        self, recipient_client, recipient, access_token
+    ):
+        transfer = _encrypted_transfer(auto_archive_on_download=True)
+        transfer_file = _file(transfer)
+        _drive_creates_item()
+        with patch("core.tasks.save_file_to_drive_task.send"):
+            recipient_client.post(_save_url(transfer, transfer_file))
+        DriveExport.objects.update(status=DriveExportStatus.FAILED)
+        transfer.refresh_from_db()
+        assert transfer.status == TransferStatus.PENDING_FILE_DELETION
+
+        _drive_creates_item()
+        with patch("core.tasks.save_file_to_drive_task.send"):
+            response = recipient_client.post(_save_url(transfer, transfer_file))
+
+        assert response.status_code == 202
+        assert DriveExport.objects.count() == 2
+        assert (
+            TransferEvent.objects.filter(
+                event_type=TransferEventType.FILE_DOWNLOADED
+            ).count()
+            == 1
+        )
+
+    def test_closed_one_shot_link_refuses_another_user(
+        self, recipient_client, recipient, access_token
+    ):
+        transfer = _encrypted_transfer()
+        transfer_file = _file(transfer)
+        DriveExport.objects.create(
+            transfer_file=transfer_file, user=UserFactory(), drive_item_id="x"
+        )
+        transfer.deactivate(DeactivationReason.FIRST_DOWNLOAD)
+
+        response = recipient_client.post(_save_url(transfer, transfer_file))
+
+        assert response.status_code == 403
+        assert response.data["reason"] == "deactivated"
+        assert DriveExport.objects.count() == 1
+
+    @responses.activate
+    def test_bad_gateway_when_drive_answers_without_upload_url(
+        self, recipient_client, access_token
+    ):
+        transfer = _encrypted_transfer()
+        transfer_file = _file(transfer)
+        responses.add(
+            responses.POST, f"{DRIVE_API}/items/", json={"id": "x"}, status=201
+        )
+
+        response = recipient_client.post(_save_url(transfer, transfer_file))
+
+        assert response.status_code == 502
+        assert not DriveExport.objects.exists()
+
     def test_not_found_when_disabled(self, recipient_client, settings):
         settings.DRIVE_SAVE_ENABLED = False
         transfer = _encrypted_transfer()
@@ -206,14 +283,19 @@ class TestSaveToDrive:
         assert response.data["reason"] == "drive_reauth"
 
     @responses.activate
-    def test_asks_to_sign_in_again_when_drive_refuses_the_token(
+    def test_asks_to_open_drive_when_drive_refuses_a_valid_token(
         self, recipient_client, access_token
     ):
-        responses.add(responses.POST, f"{DRIVE_API}/items/", status=401)
+        responses.add(
+            responses.POST,
+            f"{DRIVE_API}/items/",
+            json={"detail": "Login failed: No user found for the given access token."},
+            status=401,
+        )
         transfer = _encrypted_transfer()
         response = recipient_client.post(_save_url(transfer, _file(transfer)))
-        assert response.status_code == 403
-        assert response.data["reason"] == "drive_reauth"
+        assert response.status_code == 409
+        assert response.data["reason"] == "drive_account_refused"
 
     @responses.activate
     def test_bad_gateway_when_drive_fails(self, recipient_client, access_token):
@@ -279,6 +361,20 @@ class TestSaveFileToDriveTask:
         assert export.status == DriveExportStatus.FAILED
         assert export.error == "upload_failed"
 
+    def test_reports_the_failure_without_the_upload_url(self, live_s3_bucket):
+        export = self._export(live_s3_bucket)
+        with (
+            responses.RequestsMock() as mocked,
+            patch("core.tasks.sentry_sdk.capture_exception") as capture,
+        ):
+            mocked.add(responses.PUT, UPLOAD_URL, status=403)
+            save_file_to_drive_task(str(export.id))
+
+        reported = str(capture.call_args.args[0])
+        assert "403" in reported
+        assert "X-Amz-SignedHeaders" not in reported
+        assert "<redacted>" in reported
+
     def test_runs_once(self, live_s3_bucket):
         export = self._export(live_s3_bucket)
         DriveExport.objects.filter(id=export.id).update(
@@ -336,6 +432,46 @@ class TestCompleteDriveExport:
         response = recipient_client.post(_complete_url(export))
         assert response.data["status"] == DriveExportStatus.FAILED
         assert response.data["error"] == "rejected"
+
+    @responses.activate
+    def test_keeps_a_concurrent_success(
+        self, recipient_client, recipient, access_token
+    ):
+        export = self._export(recipient)
+
+        def closed_by_another_tab(_request):
+            DriveExport.objects.filter(id=export.id).update(
+                status=DriveExportStatus.DONE
+            )
+            return (400, {}, "")
+
+        responses.add_callback(
+            responses.POST,
+            f"{DRIVE_API}/items/drive-item-1/upload-ended/",
+            callback=closed_by_another_tab,
+        )
+
+        response = recipient_client.post(_complete_url(export))
+
+        assert response.data["status"] == DriveExportStatus.DONE
+
+    @pytest.mark.parametrize(
+        "status,age",
+        [
+            (DriveExportStatus.PENDING, timedelta(minutes=6)),
+            (DriveExportStatus.UPLOADING, timedelta(hours=3)),
+        ],
+    )
+    def test_fails_an_export_whose_worker_is_gone(
+        self, recipient_client, recipient, status, age
+    ):
+        export = self._export(recipient, status=status)
+        DriveExport.objects.filter(id=export.id).update(updated_at=timezone.now() - age)
+
+        response = recipient_client.post(_complete_url(export))
+
+        assert response.data["status"] == DriveExportStatus.FAILED
+        assert response.data["error"] == "upload_failed"
 
     @responses.activate
     def test_drive_down_keeps_the_export_open(

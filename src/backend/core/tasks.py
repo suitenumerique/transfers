@@ -2,6 +2,7 @@
 
 import json
 import logging
+import re
 import secrets
 from datetime import timedelta
 from urllib.parse import parse_qs, urlsplit
@@ -884,6 +885,18 @@ def purge_deposit_challenges_task():
         logger.info("Purged %d deposit challenge(s).", deleted)
 
 
+class DriveUploadError(Exception):
+    """A failed PUT to Drive, with the presigned query strings removed."""
+
+
+_URL_QUERY = re.compile(r"(https?://[^\s?'\"]+)\?[^\s'\"]*")
+
+
+def _drive_upload_error(exc: Exception) -> DriveUploadError:
+    message = _URL_QUERY.sub(r"\1?<redacted>", f"{type(exc).__name__}: {exc}")
+    return DriveUploadError(message)
+
+
 def _drive_upload_headers(upload_url: str, mime_type: str) -> dict:
     headers = {"Content-Type": mime_type or "application/octet-stream"}
     signed = parse_qs(urlsplit(upload_url).query).get("X-Amz-SignedHeaders", [""])[0]
@@ -931,9 +944,12 @@ def save_file_to_drive_task(export_id):
             timeout=(10, 300),
         )
         response.raise_for_status()
-    except Exception:
-        sentry_sdk.capture_exception()
-        logger.exception("Drive export %s failed", export_id)
+    except Exception as exc:
+        # A new exception without a traceback: the original one and its
+        # frame locals hold the presigned URL, a short-lived credential.
+        error = _drive_upload_error(exc)
+        sentry_sdk.capture_exception(error)
+        logger.error("Drive export %s failed: %s", export_id, error)
         DriveExport.objects.filter(id=export_id).update(
             status=DriveExportStatus.FAILED,
             error="upload_failed",
