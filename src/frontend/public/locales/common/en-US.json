@@ -367,5 +367,7 @@
   "{{name}} could not be saved to {{app}}. Try again.": "{{name}} could not be saved to {{app}}. Try again.",
   "{{name}} saved to {{app}}, in My files.": "{{name}} saved to {{app}}, in My files.",
   "{{count}} files saved to {{app}}, in My files.": "{{count}} files saved to {{app}}, in My files.",
-  "Open": "Open"
+  "Open": "Open",
+  "Open {{app}}": "Open {{app}}",
+  "{{app}} did not accept your account. Open {{app}} once, then try again.": "{{app}} did not accept your account. Open {{app}} once, then try again."
 }

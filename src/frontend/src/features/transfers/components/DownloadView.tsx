@@ -580,6 +580,27 @@ export function DownloadView({
   const onDriveFailure = (fileId: string, failure: DriveSaveFailure) => {
     if (!drive) return;
     const name = transfer.files.find((f) => f.id === fileId)?.filename ?? "";
+    if (failure === "account_refused") {
+      addToast(
+        <ToasterItem
+          type="warning"
+          actions={[
+            {
+              label: t("Open {{app}}", { app: drive.app_name }),
+              showLabel: true,
+              onClick: () =>
+                window.open(drive.base_url, "_blank", "noopener,noreferrer"),
+            },
+          ]}
+        >
+          {t("{{app}} did not accept your account. Open {{app}} once, then try again.", {
+            app: drive.app_name,
+          })}
+        </ToasterItem>,
+        { autoClose: 10_000, toastId: "drive-account-refused" },
+      );
+      return;
+    }
     if (failure === "reauth") {
       addToast(
         <ToasterItem

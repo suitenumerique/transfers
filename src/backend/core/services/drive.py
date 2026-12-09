@@ -27,7 +27,15 @@ class DriveError(Exception):
 
 
 class DriveAuthError(DriveError):
-    """The user must sign in again: no access token, or Drive refused it."""
+    """The user must sign in again: the session has no valid access token."""
+
+
+class DriveAccountRefused(DriveError):
+    """Drive refused a valid access token.
+
+    Usually the user never opened Drive: its resource server does not create
+    accounts. Signing in again does not help, so the user must open Drive.
+    """
 
 
 def save_enabled() -> bool:
@@ -66,15 +74,22 @@ def _call(method: str, path: str, token: str, **kwargs) -> dict:
         )
     except requests.RequestException as exc:
         raise DriveError(f"Drive call {method} {path} failed: {exc}") from exc
+    # The token is fresh: ``get_access_token`` refreshes an expired one.
     if response.status_code == 401:
-        raise DriveAuthError("Drive refused the access token.")
+        raise DriveAccountRefused(
+            f"Drive refused the access token: {response.text[:ERROR_BODY_MAX_LENGTH]}",
+            status_code=401,
+        )
     if not response.ok:
         raise DriveError(
             f"Drive call {method} {path} returned {response.status_code}: "
             f"{response.text[:ERROR_BODY_MAX_LENGTH]}",
             status_code=response.status_code,
         )
-    return response.json()
+    try:
+        return response.json()
+    except ValueError as exc:
+        raise DriveError(f"Drive call {method} {path} returned no JSON.") from exc
 
 
 def create_file(token: str, filename: str, size: int) -> dict:
@@ -84,12 +99,15 @@ def create_file(token: str, filename: str, size: int) -> dict:
     ``AWS_S3_UPLOAD_POLICY_EXPIRATION`` on Drive (60 s by default). Drive
     signs ``size`` as the Content-Length of that PUT.
     """
-    return _call(
+    item = _call(
         "POST",
         "items/",
         token,
         json={"type": "file", "filename": filename, "size": size},
     )
+    if not isinstance(item, dict) or not item.get("id") or not item.get("policy"):
+        raise DriveError("Drive created an item without an id or an upload URL.")
+    return item
 
 
 def upload_ended(token: str, item_id: str) -> dict:
