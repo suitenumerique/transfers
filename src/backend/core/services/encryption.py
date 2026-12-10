@@ -1,11 +1,13 @@
-"""Server-side AES-256-GCM chunk encryption for Drive imports.
+"""Server-side AES-256-GCM chunk encryption for Drive imports and exports.
 
 Mirrors the browser's ``encryption.ts`` byte-for-byte so a chunk we encrypt
 here decrypts in the recipient's Service Worker with the same key. Only the
 Drive-import path uses this: browser uploads are encrypted client-side and
 we never see their plaintext. A Drive import happens server-side (the bytes
 are fetched from a permalink), so the backend encrypts them here with the
-transfer key before they land in S3.
+transfer key before they land in S3. A Drive export (a recipient saves a
+file to their Drive) runs the other way: the worker decrypts here with the
+transfer key, so it covers non-confidential transfers only.
 
 Layout per crypto chunk, identical to the frontend:
 
@@ -85,3 +87,82 @@ def encrypt_chunk(
     aad = f"{file_id}:{part_number}:{parts}".encode()
     ct = AESGCM(key).encrypt(iv, plaintext, aad)
     return iv + ct
+
+
+def decrypt_chunk(
+    key: bytes, chunk: bytes, file_id: str, part_number: int, parts: int
+) -> bytes:
+    """Decrypt one ``IV || ciphertext || tag`` chunk made by ``encrypt_chunk``
+    or the browser. Raises ``cryptography.exceptions.InvalidTag`` on a wrong
+    key, a tampered chunk or a chunk out of place."""
+    aad = f"{file_id}:{part_number}:{parts}".encode()
+    return AESGCM(key).decrypt(chunk[:IV_BYTES], chunk[IV_BYTES:], aad)
+
+
+def _read_exactly(stream, size: int) -> bytes:
+    data = bytearray()
+    while len(data) < size:
+        block = stream.read(size - len(data))
+        if not block:
+            break
+        data.extend(block)
+    return bytes(data)
+
+
+class DecryptingReader:
+    """Read-only file object over the plaintext of an encrypted object stream.
+
+    ``len()`` gives the plaintext size, so ``requests`` sends a Content-Length:
+    a presigned S3 PUT refuses a chunked body.
+    """
+
+    def __init__(
+        self, stream, key: bytes, file_id, chunk_size: int, plaintext_size: int
+    ):
+        self._stream = stream
+        self._key = key
+        self._file_id = str(file_id)
+        self._chunk_size = chunk_size
+        self._plaintext_size = plaintext_size
+        self._parts = total_parts(plaintext_size, chunk_size)
+        self._part_number = 0
+        self._current = b""
+        self._position = 0
+
+    def __len__(self) -> int:
+        return self._plaintext_size
+
+    def _next_chunk(self) -> bytes:
+        self._part_number += 1
+        plaintext_length = min(
+            self._chunk_size,
+            self._plaintext_size - (self._part_number - 1) * self._chunk_size,
+        )
+        expected = plaintext_length + OVERHEAD_PER_CHUNK
+        chunk = _read_exactly(self._stream, expected)
+        if len(chunk) != expected:
+            raise ValueError(
+                f"Chunk {self._part_number}/{self._parts} has {len(chunk)} "
+                f"bytes, expected {expected}."
+            )
+        if self._part_number == self._parts and self._stream.read(1):
+            raise ValueError("The object is longer than its declared size.")
+        return decrypt_chunk(
+            self._key, chunk, self._file_id, self._part_number, self._parts
+        )
+
+    def read(self, size: int = -1) -> bytes:
+        """Return up to ``size`` plaintext bytes, or all of the rest when ``size`` < 0."""
+        if size is None or size < 0:
+            rest = [self._current[self._position :]]
+            while self._part_number < self._parts:
+                rest.append(self._next_chunk())
+            self._current, self._position = b"", 0
+            return b"".join(rest)
+        while self._position >= len(self._current):
+            if self._part_number >= self._parts:
+                return b""
+            self._current, self._position = self._next_chunk(), 0
+        data = self._current[self._position : self._position + size]
+        self._position += len(data)
+        return data

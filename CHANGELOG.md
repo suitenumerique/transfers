@@ -8,6 +8,11 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- ✨(drive) let a signed-in recipient save the files of a non-confidential
+  transfer to Drive (`DRIVE_SAVE_ENABLED`)
+
 ## [0.6.1] - 2026-12-03
 
 ### Security

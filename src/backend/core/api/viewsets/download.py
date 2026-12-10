@@ -64,7 +64,7 @@ def _resume_token_valid(token, transfer, file_id) -> bool:
     return value == f"{transfer.id}:{file_id}"
 
 
-def _fetch_transfer_by_token(public_token: str, request) -> models.Transfer | None:
+def fetch_transfer_by_token(public_token: str, request) -> models.Transfer | None:
     """The transfer behind a public token, as this visitor may see it. An
     inbound transfer (a deposit) is for its owner and the members of its
     space alone: for anyone else the token is no capability, and the
@@ -80,7 +80,7 @@ def _fetch_transfer_by_token(public_token: str, request) -> models.Transfer | No
     return transfer
 
 
-def _denied_access_response(transfer: models.Transfer) -> Response | None:
+def denied_access_response(transfer: models.Transfer) -> Response | None:
     """Return an error Response if the public visitor cannot access the transfer,
     or None if access is allowed.
     """
@@ -208,6 +208,116 @@ def _all_files_downloaded_once(transfer) -> bool:
     return downloaded_count >= file_count
 
 
+def get_downloadable_file(transfer, file_id):
+    """Return ``(transfer_file, None)``, or ``(None, response)`` when the file
+    is unknown or the antivirus gate holds it back."""
+    try:
+        transfer_file = transfer.files.get(
+            id=file_id, upload_completed_at__isnull=False
+        )
+    except models.TransferFile.DoesNotExist:
+        return None, Response(TRANSFER_NOT_FOUND_BODY, status=404)
+
+    # Antivirus gate — fail closed. The file is only released once the
+    # scanner has reported it CLEAN; anything else (still scanning,
+    # infected, scan errored) blocks the download.
+    if transfer_file.scan_status == ScanStatus.PENDING:
+        return None, Response(
+            {
+                "detail": "This file is still being scanned for viruses.",
+                "reason": "scan_pending",
+            },
+            status=202,
+        )
+    if transfer_file.scan_status not in (
+        ScanStatus.CLEAN,
+        ScanStatus.SKIPPED,
+        ScanStatus.TOO_LARGE,
+        ScanStatus.UNSCANNABLE,
+    ):
+        return None, Response(
+            {
+                "detail": "This file was blocked by the antivirus scan.",
+                "reason": "scan_blocked",
+            },
+            status=403,
+        )
+    return transfer_file, None
+
+
+def record_file_download(transfer, transfer_file, request, extra_payload=None):
+    """Journal a file handed out to a visitor (browser download or Drive
+    save), send the download receipt, and deactivate a one-shot transfer
+    once every file went out."""
+    payload = {
+        "file_id": str(transfer_file.id),
+        "filename": transfer_file.filename,
+        **(extra_payload or {}),
+    }
+    if transfer.is_inbound:
+        # A deposit is read by its owner and their space's members only:
+        # which agent took which file is worth keeping.
+        log_agent_event(
+            transfer, TransferEventType.FILE_DOWNLOADED, request, payload=payload
+        )
+    else:
+        recipient = _resolve_recipient(transfer, request)
+        recorded = _record_visitor_event(
+            transfer,
+            TransferEventType.FILE_DOWNLOADED,
+            request,
+            payload=payload,
+            recipient=recipient,
+        )
+        if recorded and recipient is not None:
+            _maybe_send_download_receipt(transfer, recipient)
+
+    # One-shot link: deactivate once every file went out. The purge task
+    # deletes the bytes later, so the download in flight can finish.
+    # This counts started downloads and Drive saves, not completed ones:
+    # a link prefetcher can trip it. Accepted, as the option is opt-in.
+    # The row lock lets a single concurrent caller deactivate and log it.
+    if transfer.auto_archive_on_download and transfer.status == TransferStatus.ACTIVE:
+        with transaction.atomic():
+            locked = models.Transfer.objects.select_for_update().get(pk=transfer.pk)
+            if locked.status == TransferStatus.ACTIVE and _all_files_downloaded_once(
+                locked
+            ):
+                if locked.deactivate(DeactivationReason.FIRST_DOWNLOAD):
+                    models.TransferEvent.objects.create(
+                        transfer_id=transfer.id,
+                        event_type=TransferEventType.TRANSFER_DEACTIVATED_AFTER_FIRST_DOWNLOAD,
+                        actor_type=ActorType.AGENT,
+                    )
+
+
+def in_first_download_grace(transfer) -> bool:
+    """Whether a first download closed the link and its bytes are still on S3."""
+    return (
+        transfer.status == TransferStatus.PENDING_FILE_DELETION
+        and transfer.deactivation_reason == DeactivationReason.FIRST_DOWNLOAD
+        and transfer.pending_deletion_at is not None
+        and transfer.pending_deletion_at > timezone.now()
+    )
+
+
+def can_retry_drive_save(transfer, user, file_id=None) -> bool:
+    """Whether ``user`` may still reach a one-shot transfer closed by a first
+    download, to retry a Drive save they started on it.
+
+    A Drive export of the user proves they started that save, like the resume
+    token of a download.
+    """
+    if not user.is_authenticated or not in_first_download_grace(transfer):
+        return False
+    exports = models.DriveExport.objects.filter(
+        transfer_file__transfer=transfer, user=user
+    )
+    if file_id is not None:
+        exports = exports.filter(transfer_file_id=file_id)
+    return exports.exists()
+
+
 class DownloadTransferView(APIView):
     """Get transfer info for the download page."""
 
@@ -215,13 +325,15 @@ class DownloadTransferView(APIView):
     throttle_classes = [PublicDownloadThrottle]
 
     def get(self, request, public_token):
-        transfer = _fetch_transfer_by_token(public_token, request)
+        transfer = fetch_transfer_by_token(public_token, request)
         if transfer is None:
             return Response(TRANSFER_NOT_FOUND_BODY, status=404)
 
-        denied = _denied_access_response(transfer)
-        if denied is not None:
-            return denied
+        # The page must load for the user to retry a failed Drive save.
+        if not can_retry_drive_save(transfer, request.user):
+            denied = denied_access_response(transfer)
+            if denied is not None:
+                return denied
 
         _record_visitor_event(
             transfer,
@@ -240,7 +352,7 @@ class DownloadFileView(APIView):
     throttle_classes = [PublicDownloadThrottle]
 
     def get(self, request, public_token, file_id):
-        transfer = _fetch_transfer_by_token(public_token, request)
+        transfer = fetch_transfer_by_token(public_token, request)
         if transfer is None:
             return Response(TRANSFER_NOT_FOUND_BODY, status=404)
 
@@ -256,48 +368,15 @@ class DownloadFileView(APIView):
         resuming = _resume_token_valid(
             request.query_params.get("resume"), transfer, file_id
         )
-        resume_grace = resuming and (
-            transfer.status == TransferStatus.PENDING_FILE_DELETION
-            and transfer.deactivation_reason == DeactivationReason.FIRST_DOWNLOAD
-            and transfer.pending_deletion_at is not None
-            and transfer.pending_deletion_at > timezone.now()
-        )
+        resume_grace = resuming and in_first_download_grace(transfer)
         if not resume_grace:
-            denied = _denied_access_response(transfer)
+            denied = denied_access_response(transfer)
             if denied is not None:
                 return denied
 
-        try:
-            transfer_file = transfer.files.get(
-                id=file_id, upload_completed_at__isnull=False
-            )
-        except models.TransferFile.DoesNotExist:
-            return Response(TRANSFER_NOT_FOUND_BODY, status=404)
-
-        # Antivirus gate — fail closed. The file is only released once the
-        # scanner has reported it CLEAN; anything else (still scanning,
-        # infected, scan errored) blocks the download.
-        if transfer_file.scan_status == ScanStatus.PENDING:
-            return Response(
-                {
-                    "detail": "This file is still being scanned for viruses.",
-                    "reason": "scan_pending",
-                },
-                status=202,
-            )
-        if transfer_file.scan_status not in (
-            ScanStatus.CLEAN,
-            ScanStatus.SKIPPED,
-            ScanStatus.TOO_LARGE,
-            ScanStatus.UNSCANNABLE,
-        ):
-            return Response(
-                {
-                    "detail": "This file was blocked by the antivirus scan.",
-                    "reason": "scan_blocked",
-                },
-                status=403,
-            )
+        transfer_file, refused = get_downloadable_file(transfer, file_id)
+        if refused is not None:
+            return refused
 
         url = sign_download_url(
             transfer_file.s3_key,
@@ -310,70 +389,19 @@ class DownloadFileView(APIView):
         # can show it as the continuation it is rather than a new download.
         # ``preview`` is the client's word, so it only changes the label: a
         # preview counts as a download everywhere else (receipt, one-shot).
-        payload = {
-            "file_id": str(transfer_file.id),
-            "filename": transfer_file.filename,
-            **({"resume": True} if resuming else {}),
-            **({"preview": True} if request.query_params.get("preview") == "1" else {}),
-        }
-        if transfer.is_inbound:
-            # A deposit is read by its owner and their space's members only:
-            # which agent took which file is worth keeping.
-            log_agent_event(
-                transfer, TransferEventType.FILE_DOWNLOADED, request, payload=payload
-            )
-        recipient = _resolve_recipient(transfer, request)
-        recorded = _record_visitor_event(
+        record_file_download(
             transfer,
-            TransferEventType.FILE_DOWNLOADED,
+            transfer_file,
             request,
-            payload=payload,
-            recipient=recipient,
+            extra_payload={
+                **({"resume": True} if resuming else {}),
+                **(
+                    {"preview": True}
+                    if request.query_params.get("preview") == "1"
+                    else {}
+                ),
+            },
         )
-        if recorded and recipient is not None:
-            _maybe_send_download_receipt(transfer, recipient)
-
-        # Auto-archive check: if this transfer was flagged as one-shot and
-        # every file has now been downloaded at least once, deactivate the
-        # link immediately (status → PENDING_FILE_DELETION) and schedule
-        # the S3 purge for later via ``pending_deletion_at``. The periodic
-        # ``delete_pending_transfer_files_task`` is what actually deletes
-        # the bytes once that deadline has passed — long enough for the
-        # in-flight GET we're about to redirect to to finish, even on a
-        # 20 GiB file and a slow connection.
-        #
-        # Caveat — this is "first *access*", not "first completed download".
-        # FILE_DOWNLOADED is recorded the moment we hand out the presigned
-        # URL, before the S3 bytes are streamed: a link-preview bot, mail/AV
-        # prefetcher, crawler or an open-then-cancel can therefore trip the
-        # deactivation before the real recipient saves the file. We accept
-        # that tradeoff because the feature is strictly opt-in
-        # (``auto_archive_on_download``, default False) and the grace window
-        # keeps the bytes around for the actual download to finish. Tying
-        # deactivation to genuine completion would require S3 access logs /
-        # bucket notifications, which is out of scope here.
-        #
-        # select_for_update serialises concurrent last-file downloads so
-        # only one caller wins the ACTIVE→PENDING_FILE_DELETION transition
-        # and emits the audit event. deactivate() is a conditional QuerySet
-        # update that returns False when another worker already moved the
-        # row — the event is skipped in that case.
-        if (
-            transfer.auto_archive_on_download
-            and transfer.status == TransferStatus.ACTIVE
-        ):
-            with transaction.atomic():
-                locked = models.Transfer.objects.select_for_update().get(pk=transfer.pk)
-                if (
-                    locked.status == TransferStatus.ACTIVE
-                    and _all_files_downloaded_once(locked)
-                ):
-                    if locked.deactivate(DeactivationReason.FIRST_DOWNLOAD):
-                        models.TransferEvent.objects.create(
-                            transfer_id=transfer.id,
-                            event_type=TransferEventType.TRANSFER_DEACTIVATED_AFTER_FIRST_DOWNLOAD,
-                            actor_type=ActorType.AGENT,
-                        )
 
         # encryption callers (the decryption Service Worker) need the URL as data,
         # not a 302 — a cross-origin redirect from fetch() strips

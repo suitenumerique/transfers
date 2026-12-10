@@ -110,3 +110,17 @@ class ActorType(models.TextChoices):
 
     AGENT = "agent", "Agent"
     EXTERNAL = "external", "External"
+
+
+class DriveExportStatus(models.TextChoices):
+    """Progress of a file copy from a transfer into the user's Drive.
+
+    ``UPLOADED`` waits for the user's next request: only a request carries
+    the OIDC access token that Drive needs to close the upload.
+    """
+
+    PENDING = "pending", "Pending"
+    UPLOADING = "uploading", "Uploading"
+    UPLOADED = "uploaded", "Uploaded"
+    DONE = "done", "Done"
+    FAILED = "failed", "Failed"
