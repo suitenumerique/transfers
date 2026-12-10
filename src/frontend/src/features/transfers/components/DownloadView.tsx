@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
+import { useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, FileIcon, FilePreview, Input, Modal, ModalSize, Tooltip, VariantType } from "@gouvfr-lasuite/ui-components";
 import { Checkmark, CheckmarkShield, Copy, Download, Eye, Globe, Lock, Warning } from "@gouvfr-lasuite/ui-components/icons";
 import type { DownloadTransferFull, ScanStatus } from "@/features/api/types";
@@ -21,7 +22,12 @@ import {
   unscannedDepositFiles,
 } from "../utils/scanStatus";
 import { useDeadlineFlag } from "../utils/useDeadlineFlag";
-import { isPreviewable, PDF_ASSETS_URL, PDF_WORKER_SRC } from "../utils/preview";
+import {
+  isPreviewable,
+  PDF_ASSETS_URL,
+  PDF_WORKER_SRC,
+  releasePdfPreviews,
+} from "../utils/preview";
 import { ButtonSpinner } from "./ButtonSpinner";
 import { DepositorMeta } from "./DepositorMeta";
 import { FileItem } from "./FileItem";
@@ -192,6 +198,9 @@ export function DownloadView({
   // Not surfaced: a recipient who sees the download stop clicks the file
   // again (docs/ENCRYPTION.md, "Interrupted downloads").
   const interruptedRef = useRef<Set<string>>(new Set());
+  // Files the viewer opened. The backend counts a preview as a download, so
+  // on a one-shot transfer the next download must carry the resume capability.
+  const previewedRef = useRef<Set<string>>(new Set());
   const preparingIds = new Set(pending.values());
   const settle = (requestId: string) =>
     setPending((prev) => {
@@ -521,7 +530,8 @@ export function DownloadView({
       const requestId = crypto.randomUUID();
       requestsRef.current.set(requestId, file.id);
       setPending((prev) => new Map(prev).set(requestId, file.id));
-      const resume = interruptedRef.current.delete(file.id);
+      const afterPreview = previewedRef.current.delete(file.id);
+      const resume = interruptedRef.current.delete(file.id) || afterPreview;
       const iframe = document.createElement("iframe");
       iframe.style.display = "none";
       iframe.src = streamingDownloadUrl(
@@ -542,6 +552,10 @@ export function DownloadView({
 
   // Previews go through the decryption worker, so encrypted transfers only.
   const [previewedId, setPreviewedId] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (previewedId) previewedRef.current.add(previewedId);
+  }, [previewedId]);
   const previewed = transfer.files.find((f) => f.id === previewedId);
   const canPreview = (file: (typeof transfer.files)[number]) =>
     isEncrypted &&
@@ -920,11 +934,16 @@ export function DownloadView({
       {previewed && (
         <FilePreview
           isOpen
-          onClose={() => setPreviewedId(null)}
+          onClose={() => {
+            setPreviewedId(null);
+            releasePdfPreviews(queryClient);
+          }}
           files={previewableFiles.map(toPreviewFile)}
           openedFileId={previewed.id}
           onChangeFile={(file) => {
-            if (file) setPreviewedId(file.id);
+            if (!file) return;
+            setPreviewedId(file.id);
+            releasePdfPreviews(queryClient, file.url_preview);
           }}
           handleDownloadFile={() => void triggerDownload(previewed)}
           sidebarContent={
