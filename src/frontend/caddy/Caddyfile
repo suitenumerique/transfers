@@ -45,7 +45,9 @@
 		#   TRANSFERS_FRONTEND_GAUFRE_API_ORIGIN=https://operateurs.suite.anct.gouv.fr
 		# TRANSFERS_FRONTEND_DRIVE_ORIGIN is the origin of DRIVE_BASE_URL: the
 		# Drive picker polls its relay from this page.
-		Content-Security-Policy "default-src 'self'; script-src 'self' {$TRANSFERS_FRONTEND_GAUFRE_SCRIPT_ORIGIN}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: {$TRANSFERS_FRONTEND_GAUFRE_SCRIPT_ORIGIN} {$TRANSFERS_FRONTEND_GAUFRE_API_ORIGIN}; font-src 'self' data:; connect-src 'self' {$TRANSFERS_FRONTEND_GAUFRE_SCRIPT_ORIGIN} {$TRANSFERS_FRONTEND_GAUFRE_API_ORIGIN} {$TRANSFERS_FRONTEND_DRIVE_ORIGIN} {$TRANSFERS_FRONTEND_S3_ORIGIN:https://s3.fr-par.scw.cloud}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
+		# blob: in connect-src lets pdf.js read a PDF the sender previews before
+		# sending it (a blob: URL of the local file).
+		Content-Security-Policy "default-src 'self'; script-src 'self' {$TRANSFERS_FRONTEND_GAUFRE_SCRIPT_ORIGIN}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: {$TRANSFERS_FRONTEND_GAUFRE_SCRIPT_ORIGIN} {$TRANSFERS_FRONTEND_GAUFRE_API_ORIGIN}; font-src 'self' data:; connect-src 'self' blob: {$TRANSFERS_FRONTEND_GAUFRE_SCRIPT_ORIGIN} {$TRANSFERS_FRONTEND_GAUFRE_API_ORIGIN} {$TRANSFERS_FRONTEND_DRIVE_ORIGIN} {$TRANSFERS_FRONTEND_S3_ORIGIN:https://s3.fr-par.scw.cloud}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'"
 	}
 
 	# Access log. Caddy writes none unless asked, which is why everything it

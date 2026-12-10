@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useBlocker, useNavigate } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import { Alert, Button, Checkbox, Input, LabelledBox, Tooltip, VariantType } from "@gouvfr-lasuite/cunningham-react";
-import { DropdownMenu, Icon, Spinner, useDropdownMenu } from "@gouvfr-lasuite/ui-kit";
-import { ArrowUpRight, CheckmarkShield, Copy, Doc, FileCheck, FileError, FolderDrive, Link as LinkIcon, Lock, Mail, Retry, Trash, Warning, WarningFilled } from "@gouvfr-lasuite/ui-kit/icons";
+import { Alert, Button, Checkbox, Input, LabelledBox, Tooltip, VariantType } from "@gouvfr-lasuite/ui-components";
+import { DropdownMenu, FileIcon, Icon, Spinner, useDropdownMenu } from "@gouvfr-lasuite/ui-components";
+import { ArrowUpRight, CheckmarkShield, Copy, Eye, FileError, FolderDrive, Link as LinkIcon, Lock, Mail, Retry, Trash, Warning, WarningFilled } from "@gouvfr-lasuite/ui-components/icons";
 import { ApiError } from "@/features/api/client";
 import type { SharingMode } from "@/features/api/types";
 import { useConfig } from "@/features/providers/config";
@@ -16,12 +16,15 @@ import {
   type DraftFile,
   type DrivePickedItem,
 } from "../api/useTransferDraft";
+import { isPreviewable } from "../utils/preview";
 import { hasUnscannedFiles, isScanBlocking } from "../utils/scanStatus";
+import { rememberTransferKey } from "../utils/transferKeys";
 import { ButtonSpinner } from "./ButtonSpinner";
 import { DriveAttachButton } from "./DriveAttachButton";
 import { FileDropZone } from "./FileDropZone";
 import { FileItem } from "./FileItem";
 import { RecipientInput } from "./RecipientInput";
+import { useLocalPreview, type LocalFile } from "./useLocalPreview";
 
 function StorageGauge({
   currentSize,
@@ -143,6 +146,13 @@ export function TransferForm() {
   const navigate = useNavigate();
   const config = useConfig();
   const draft = useTransferDraft();
+  const localPreview = useLocalPreview();
+  // Dropped files the preview opens, its arrows going through all of them.
+  const localPreviewables: LocalFile[] = draft.files.flatMap((df) =>
+    df.file && isPreviewable(df.mimeType, df.size)
+      ? [{ id: df.key, file: df.file }]
+      : [],
+  );
 
   const [title, setTitle] = useState("");
   const [expiresInDays, setExpiresInDays] = useState<number>(
@@ -410,8 +420,8 @@ export function TransferForm() {
     // Only confidential transfers carry the key to the confirm page (link: to
     // rebuild the working URL; email: to show the sender the key to share
     // separately). Normal transfers get a bare link — the backend serves the
-    // key — so nothing to carry. Shown once: a refresh of the confirm URL
-    // drops the fragment, matching "we don't store it".
+    // key — so nothing to carry. The sender's browser keeps the confidential
+    // key (see transferKeys.ts); the server never gets it.
     const confidential = draft.confidential;
     try {
       const { transfer: result, keyFragment } = await draft.submit({
@@ -429,6 +439,9 @@ export function TransferForm() {
       // which beats parking the sender on a spinner for a 50-recipient
       // send. Suppress the route-change confirm; see the ref's declaration.
       isSubmittingRef.current = true;
+      if (confidential && keyFragment) {
+        rememberTransferKey(result.id, keyFragment, result.expires_at);
+      }
       navigate({
         to: "/confirm/$id",
         params: { id: result.id },
@@ -624,14 +637,16 @@ export function TransferForm() {
                   <UploadRing percent={pct} />
                 ) : df.state === "registering" ? (
                   <ImportSpinner />
-                ) : isDone ? (
-                  <FileCheck />
                 ) : df.state === "error" ? (
                   <FileError />
-                ) : df.sourceUrl ? (
+                ) : df.sourceUrl && !isDone ? (
                   <FolderDrive />
                 ) : (
-                  <Doc />
+                  <FileIcon
+                    file={{ title: df.name, mimetype: df.mimeType }}
+                    type="normal"
+                    size={28}
+                  />
                 );
                 // `state` on FileItem drives the icon color (default /
                 // success / error). The "uploading" and "importing" stages
@@ -780,12 +795,12 @@ export function TransferForm() {
                     )}
                   </>
                 );
-                const action = (
-                  <button
+                const removeButton = (
+                  <Button
                     type="button"
-                    className={`transfer-form__file-action${
-                      isUploading ? " transfer-form__file-action--cancel" : ""
-                    }`}
+                    color={isUploading ? "error" : "neutral"}
+                    variant="tertiary"
+                    icon={<Trash />}
                     onClick={() => {
                       // Removing a file re-evaluates the cumulative limits,
                       // so an existing dropzone error is no longer relevant.
@@ -795,10 +810,27 @@ export function TransferForm() {
                     disabled={fileActionsDisabled}
                     aria-label={isUploading ? t("Cancel") : t("Delete")}
                     title={isUploading ? t("Cancel") : t("Delete")}
-                  >
-                    <Trash />
-                  </button>
+                  />
                 );
+                const action =
+                  df.file && isPreviewable(df.mimeType, df.size) ? (
+                    <span className="file-item__actions">
+                      <Button
+                        type="button"
+                        color="neutral"
+                        variant="tertiary"
+                        icon={<Eye />}
+                        onClick={() =>
+                          localPreview.open(localPreviewables, df.key)
+                        }
+                        aria-label={t("Preview {{name}}", { name: df.name })}
+                        title={t("Preview")}
+                      />
+                      {removeButton}
+                    </span>
+                  ) : (
+                    removeButton
+                  );
                 return (
                   <FileItem
                     key={df.key}
@@ -1097,6 +1129,7 @@ export function TransferForm() {
           )}
         </section>
       </div>
+      {localPreview.preview}
     </form>
   );
 }

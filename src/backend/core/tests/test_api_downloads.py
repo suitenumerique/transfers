@@ -11,12 +11,18 @@ import pytest
 
 from core.api.viewsets.download import _resume_token, _resume_token_valid
 from core.enums import (
+    ActorType,
     DeactivationReason,
     ScanStatus,
     TransferEventType,
     TransferStatus,
 )
-from core.factories import TransferFactory, TransferFileFactory, UserFactory
+from core.factories import (
+    InboundTransferFactory,
+    TransferFactory,
+    TransferFileFactory,
+    UserFactory,
+)
 from core.models import TransferEvent
 from core.tests.conftest import assert_single_event
 
@@ -419,6 +425,26 @@ class TestResumeOnOneShotTransfer:
         )
         assert "resume" not in event.payload
 
+    @patch("core.api.viewsets.download.sign_download_url", return_value="https://s3/x")
+    def test_preview_is_flagged_and_still_counts_as_a_download(
+        self, _sign, api_client, transfer_with_file
+    ):
+        t = transfer_with_file
+        t.auto_archive_on_download = True
+        t.save(update_fields=["auto_archive_on_download"])
+        f = t.files.first()
+
+        api_client.get(
+            f"{DOWNLOADS_URL}/{t.public_token}/files/{f.id}/download/?as=json&preview=1"
+        )
+
+        event = TransferEvent.objects.get(
+            transfer_id=t.id, event_type=TransferEventType.FILE_DOWNLOADED
+        )
+        assert event.payload["preview"] is True
+        t.refresh_from_db()
+        assert t.status == TransferStatus.PENDING_FILE_DELETION
+
     def test_resume_refused_once_the_grace_is_over(self, api_client):
         t, f = self._one_shot_after_download(-timedelta(minutes=1))
         url = self._resume_url(t, f, _resume_token(t, f.id))
@@ -462,3 +488,64 @@ class TestResumeOnOneShotTransfer:
         url = self._resume_url(t, f, token[:-3] + "xyz")
 
         assert api_client.get(url).status_code == 403
+
+
+@pytest.mark.django_db
+class TestDepositDownloadJournal:
+    """A deposit's downloads are journaled under the agent who made them; a
+    sender's own downloads of an outbound transfer still aren't."""
+
+    @staticmethod
+    def _file(transfer):
+        return TransferFileFactory(
+            transfer=transfer,
+            upload_completed_at=timezone.now(),
+            scan_status=ScanStatus.CLEAN,
+        )
+
+    def _get(self, api_client, transfer, f, query=""):
+        return api_client.get(
+            f"{DOWNLOADS_URL}/{transfer.public_token}/files/{f.id}/download/?as=json{query}"
+        )
+
+    @patch("core.api.viewsets.download.sign_download_url", return_value="https://s3/x")
+    def test_owner_download_of_a_deposit_is_journaled(self, _sign, api_client):
+        deposit = InboundTransferFactory()
+        f = self._file(deposit)
+        api_client.force_authenticate(user=deposit.owner)
+
+        assert self._get(api_client, deposit, f).status_code == 200
+
+        event = TransferEvent.objects.get(
+            transfer_id=deposit.id, event_type=TransferEventType.FILE_DOWNLOADED
+        )
+        assert event.actor_type == ActorType.AGENT
+        assert event.actor_id == deposit.owner.id
+        assert event.payload["file_id"] == str(f.id)
+
+    @patch("core.api.viewsets.download.sign_download_url", return_value="https://s3/x")
+    def test_deposit_preview_is_flagged(self, _sign, api_client):
+        deposit = InboundTransferFactory()
+        f = self._file(deposit)
+        api_client.force_authenticate(user=deposit.owner)
+
+        self._get(api_client, deposit, f, "&preview=1")
+
+        event = TransferEvent.objects.get(
+            transfer_id=deposit.id, event_type=TransferEventType.FILE_DOWNLOADED
+        )
+        assert event.payload["preview"] is True
+
+    @patch("core.api.viewsets.download.sign_download_url", return_value="https://s3/x")
+    def test_sender_download_of_an_outbound_transfer_is_not_journaled(
+        self, _sign, api_client
+    ):
+        transfer = TransferFactory()
+        f = self._file(transfer)
+        api_client.force_authenticate(user=transfer.owner)
+
+        assert self._get(api_client, transfer, f).status_code == 200
+
+        assert not TransferEvent.objects.filter(
+            transfer_id=transfer.id, event_type=TransferEventType.FILE_DOWNLOADED
+        ).exists()

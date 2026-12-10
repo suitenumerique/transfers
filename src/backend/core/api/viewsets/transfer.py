@@ -293,6 +293,12 @@ class TransferViewSet(
         ``delete_pending_transfer_files_task``.
         """
         transfer = self.get_object()
+        # A space's members read and rename its deposits; only the owner
+        # ends them.
+        if transfer.owner_id != request.user.id:
+            raise drf.exceptions.PermissionDenied(
+                "Only the owner of this space can deactivate its deposits."
+            )
 
         if transfer.status != TransferStatus.ACTIVE:
             raise drf.exceptions.ValidationError(

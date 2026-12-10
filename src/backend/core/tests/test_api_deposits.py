@@ -28,11 +28,13 @@ from core.factories import (
 )
 from core.models import (
     DepositChallenge,
+    DepositSpace,
     DepositSpaceMember,
     Transfer,
     TransferDraft,
     TransferEvent,
 )
+from core.services import deposits as deposit_services
 from core.tests.test_api_drafts import VALID_KEY, _ciphertext_size
 from core.urls import router
 
@@ -385,6 +387,26 @@ class TestChallenge:
         assert resp.data["reason"] == "closed"
         assert not mail.outbox
 
+    @pytest.mark.parametrize("change", ["delete", "close"])
+    def test_space_gone_meanwhile_reads_as_closed(self, space, change):
+        # Deleted or closed between the first read and the challenge.
+        real_target_key = deposit_services.target_key
+
+        def meanwhile(*args):
+            if change == "delete":
+                DepositSpace.objects.filter(pk=space.pk).delete()
+            else:
+                DepositSpace.objects.filter(pk=space.pk).update(
+                    expires_at=timezone.now()
+                )
+            return real_target_key(*args)
+
+        with patch("core.services.deposits.target_key", side_effect=meanwhile):
+            resp = _start(space_token=space.link_token)
+        assert resp.status_code == 410, resp.data
+        assert resp.data["reason"] == "closed"
+        assert not DepositChallenge.objects.exists()
+
     def test_mail_failure_drops_the_challenge(self, space):
         with patch("core.api.viewsets.deposit.send_deposit_otp", side_effect=OSError):
             resp = _start(space_token=space.link_token)
@@ -541,9 +563,13 @@ class TestVerify:
         challenge_id, code = self._challenge(space)
         for _ in range(settings.DEPOSIT_OTP_MAX_ATTEMPTS - 1):
             assert self._verify(challenge_id, self._wrong(code)).status_code == 400
-        assert self._verify(challenge_id, self._wrong(code)).status_code == 410
-        # Even the right code is refused now.
-        assert self._verify(challenge_id, code).status_code == 410
+        last = self._verify(challenge_id, self._wrong(code))
+        assert last.status_code == 410
+        assert last.data["reason"] == "too_many_attempts"
+        # Even the right code is refused now, for the same reason.
+        again = self._verify(challenge_id, code)
+        assert again.status_code == 410
+        assert again.data["reason"] == "too_many_attempts"
 
     def test_expired(self, space):
         challenge_id, code = self._challenge(space)
@@ -1193,6 +1219,18 @@ class TestSharedSpaces:
         assert str(client.get(url).data["owner"]) == str(user.id)
         assert client.delete(url).status_code == 403
         assert Transfer.objects.filter(pk=deposit.pk).exists()
+
+    def test_a_member_renames_but_cannot_deactivate(self, user):
+        space = DepositSpaceFactory(owner=user)
+        deposit = InboundTransferFactory(owner=user, deposit_space=space)
+        space.members.create(email=self.COLLEAGUE)
+        client = APIClient()
+        client.force_login(UserFactory(email=self.COLLEAGUE))
+        url = f"/api/v1.0/transfers/{deposit.id}/"
+        assert client.post(f"{url}deactivate/").status_code == 403
+        deposit.refresh_from_db()
+        assert deposit.status == TransferStatus.ACTIVE
+        assert client.patch(url, {"title": "Renamed"}, format="json").status_code == 200
 
     def test_member_sees_the_space_closed_with_its_owner(self, user):
         space = DepositSpaceFactory(owner=user)

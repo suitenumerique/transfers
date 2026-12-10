@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Button, Input, Modal, ModalSize, Tooltip, VariantType } from "@gouvfr-lasuite/cunningham-react";
-import { Checkmark, CheckmarkShield, Copy, Doc, Download, Globe, Lock, Warning } from "@gouvfr-lasuite/ui-kit/icons";
+import { useQueryClient } from "@tanstack/react-query";
+import { Alert, Button, FileIcon, FilePreview, Input, Modal, ModalSize, Tooltip, VariantType } from "@gouvfr-lasuite/ui-components";
+import { Checkmark, CheckmarkShield, Copy, Download, Eye, Globe, Lock, Warning } from "@gouvfr-lasuite/ui-components/icons";
 import type { DownloadTransferFull, ScanStatus } from "@/features/api/types";
 import { formatFileSize } from "@/features/utils/string-helper";
 import { RelativeDate } from "@/features/ui/components/relative-date";
@@ -9,6 +10,7 @@ import { downloadFile, downloadFileInIframe } from "../api/useDownload";
 import {
   ensureEncryptionServiceWorker,
   onDownloadNotice,
+  previewUrl,
   registerEncryptionKey,
   startServiceWorkerKeepalive,
   streamingDownloadUrl,
@@ -20,9 +22,16 @@ import {
   unscannedDepositFiles,
 } from "../utils/scanStatus";
 import { useDeadlineFlag } from "../utils/useDeadlineFlag";
+import {
+  isPreviewable,
+  PDF_ASSETS_URL,
+  PDF_WORKER_SRC,
+  releasePdfPreviews,
+} from "../utils/preview";
 import { ButtonSpinner } from "./ButtonSpinner";
 import { DepositorMeta } from "./DepositorMeta";
 import { FileItem } from "./FileItem";
+import { PreviewDetails } from "./PreviewDetails";
 
 // The "copy link" pill hands the recipient a link to forward. Drop the
 // personal ``?r=`` first: a forwarded link would otherwise attribute the
@@ -189,6 +198,9 @@ export function DownloadView({
   // Not surfaced: a recipient who sees the download stop clicks the file
   // again (docs/ENCRYPTION.md, "Interrupted downloads").
   const interruptedRef = useRef<Set<string>>(new Set());
+  // Files the viewer opened. The backend counts a preview as a download, so
+  // on a one-shot transfer the next download must carry the resume capability.
+  const previewedRef = useRef<Set<string>>(new Set());
   const preparingIds = new Set(pending.values());
   const settle = (requestId: string) =>
     setPending((prev) => {
@@ -478,6 +490,34 @@ export function DownloadView({
   const downloadableFiles = transfer.files.filter((f) =>
     isDownloadable(f.scan_status),
   );
+  const refreshKeyForClick = async (): Promise<boolean> => {
+    // Re-register the key immediately before a click reaches the SW. In the
+    // healthy path the SW is already alive (the keepalive is ticking) and
+    // this is a cheap idempotent no-op (~10ms handshake). In the edge
+    // case where the SW died anyway (mobile tab was backgrounded long
+    // enough for setInterval to be throttled below the idle threshold,
+    // browser bug, etc.), this spins it back up + reloads the key so
+    // the click doesn't 500 with "Decryption key not loaded". Fail
+    // closed (false) if the refresh didn't succeed — better a
+    // no-op click than a broken download.
+    ++registerAttemptRef.current;
+    const ok = await refreshEncryptionKey();
+    if (!mountedRef.current) {
+      // The recipient navigated away while the handshake was in flight.
+      // The unmount cleanup already sent an unregister, but the SW
+      // applies registrations asynchronously (importKey), so ours may
+      // have landed *after* that delete and the key would outlive the
+      // page. Drop it again — unconditionally, nobody owns the token
+      // after unmount — and don't bolt an iframe onto a page that's
+      // gone. Same guard as submitPastedKey and the auto-register effect.
+      if (ok) {
+        unregisterEncryptionKey(token);
+        registeredRef.current = false;
+      }
+      return false;
+    }
+    return ok;
+  };
   // Encrypted and legacy-plaintext paths both go through an iframe rather
   // than an anchor click. For plaintext the reason is gesture throttling for
   // multi-file downloads. For encrypted the iframe also avoids a Firefox
@@ -486,36 +526,12 @@ export function DownloadView({
   // path and the Content-Disposition header still triggers a download.
   const triggerDownload = async (file: (typeof transfer.files)[number]) => {
     if (isEncrypted) {
-      // Re-register the key immediately before opening the iframe. In the
-      // healthy path the SW is already alive (the keepalive is ticking) and
-      // this is a cheap idempotent no-op (~10ms handshake). In the edge
-      // case where the SW died anyway (mobile tab was backgrounded long
-      // enough for setInterval to be throttled below the idle threshold,
-      // browser bug, etc.), this spins it back up + reloads the key so
-      // the click doesn't 500 with "Decryption key not loaded". Fail
-      // closed: no iframe if the refresh didn't succeed — better a
-      // no-op click than a broken download.
-      ++registerAttemptRef.current;
-      const ok = await refreshEncryptionKey();
-      if (!mountedRef.current) {
-        // The recipient navigated away while the handshake was in flight.
-        // The unmount cleanup already sent an unregister, but the SW
-        // applies registrations asynchronously (importKey), so ours may
-        // have landed *after* that delete and the key would outlive the
-        // page. Drop it again — unconditionally, nobody owns the token
-        // after unmount — and don't bolt an iframe onto a page that's
-        // gone. Same guard as submitPastedKey and the auto-register effect.
-        if (ok) {
-          unregisterEncryptionKey(token);
-          registeredRef.current = false;
-        }
-        return;
-      }
-      if (!ok) return;
+      if (!(await refreshKeyForClick())) return;
       const requestId = crypto.randomUUID();
       requestsRef.current.set(requestId, file.id);
       setPending((prev) => new Map(prev).set(requestId, file.id));
-      const resume = interruptedRef.current.delete(file.id);
+      const afterPreview = previewedRef.current.delete(file.id);
+      const resume = interruptedRef.current.delete(file.id) || afterPreview;
       const iframe = document.createElement("iframe");
       iframe.style.display = "none";
       iframe.src = streamingDownloadUrl(
@@ -533,6 +549,34 @@ export function DownloadView({
     }
   };
   const anyPreparing = preparingIds.size > 0;
+
+  // Previews go through the decryption worker, so encrypted transfers only.
+  const [previewedId, setPreviewedId] = useState<string | null>(null);
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    if (previewedId) previewedRef.current.add(previewedId);
+  }, [previewedId]);
+  const previewed = transfer.files.find((f) => f.id === previewedId);
+  const canPreview = (file: (typeof transfer.files)[number]) =>
+    isEncrypted &&
+    isDownloadable(file.scan_status) &&
+    isPreviewable(file.mime_type, file.plaintext_size ?? file.size);
+  // The viewer's arrows go through all of them.
+  const previewableFiles = transfer.files.filter(canPreview);
+  const toPreviewFile = (file: (typeof transfer.files)[number]) => {
+    const url = previewUrl(token, file.id, file.filename, recipientToken);
+    return {
+      id: file.id,
+      title: file.filename,
+      mimetype: file.mime_type,
+      size: file.plaintext_size ?? file.size,
+      url,
+      url_preview: url,
+    };
+  };
+  const openPreview = async (file: (typeof transfer.files)[number]) => {
+    if (await refreshKeyForClick()) setPreviewedId(file.id);
+  };
   const downloadAll = () =>
     confirmFirst(downloadableFiles.map((f) => f.id), downloadAllNow);
   const downloadAllNow = () => {
@@ -680,7 +724,11 @@ export function DownloadView({
         </Alert>
       )}
 
-      {transfer.confidential && transfer.files.length > 0 && (
+      {/* Addressed to whoever receives the files: not shown to the sender on
+          their own transfer page, which has its own notice. */}
+      {transfer.confidential &&
+        transfer.files.length > 0 &&
+        !(embedded && !isInbound) && (
         <Alert
           type={VariantType.WARNING}
           className="download-view__scan-alert"
@@ -798,7 +846,13 @@ export function DownloadView({
             return (
               <FileItem
                 key={file.id}
-                icon={<Doc />}
+                icon={
+                  <FileIcon
+                    file={{ title: file.filename, mimetype: file.mime_type }}
+                    type="normal"
+                    size={28}
+                  />
+                }
                 name={file.filename}
                 size={formatFileSize(file.plaintext_size ?? file.size)}
                 state={
@@ -823,38 +877,98 @@ export function DownloadView({
                   </>
                 }
                 action={
-                  <Button
-                    color="neutral"
-                    variant="tertiary"
-                    icon={
-                      preparingIds.has(file.id) ? <ButtonSpinner /> : <Download />
-                    }
-                    disabled={
-                      !downloadable ||
-                      expired ||
-                      encryptionState !== "ready" ||
-                      preparingIds.has(file.id)
-                    }
-                    onClick={() =>
-                      confirmFirst([file.id], () => void triggerDownload(file))
-                    }
-                    aria-label={t("Download {{name}}", { name: file.filename })}
-                    title={
-                      expired
-                        ? t("This transfer has expired.")
-                        : !downloadable
-                          ? t("Available once the antivirus scan passes")
-                          : encryptionState === "ready" &&
-                              !preparingIds.has(file.id)
-                            ? t("Download")
-                            : t("Preparing your download…")
-                    }
-                  />
+                  <span className="file-item__actions">
+                    {canPreview(file) && (
+                      <Button
+                        color="neutral"
+                        variant="tertiary"
+                        icon={<Eye />}
+                        disabled={expired || encryptionState !== "ready"}
+                        onClick={() =>
+                          confirmFirst(
+                            previewableFiles.map((f) => f.id),
+                            () => void openPreview(file),
+                          )
+                        }
+                        aria-label={t("Preview {{name}}", {
+                          name: file.filename,
+                        })}
+                        title={t("Preview")}
+                      />
+                    )}
+                    <Button
+                      color="neutral"
+                      variant="tertiary"
+                      icon={
+                        preparingIds.has(file.id) ? <ButtonSpinner /> : <Download />
+                      }
+                      disabled={
+                        !downloadable ||
+                        expired ||
+                        encryptionState !== "ready" ||
+                        preparingIds.has(file.id)
+                      }
+                      onClick={() =>
+                        confirmFirst([file.id], () => void triggerDownload(file))
+                      }
+                      aria-label={t("Download {{name}}", { name: file.filename })}
+                      title={
+                        expired
+                          ? t("This transfer has expired.")
+                          : !downloadable
+                            ? t("Available once the antivirus scan passes")
+                            : encryptionState === "ready" &&
+                                !preparingIds.has(file.id)
+                              ? t("Download")
+                              : t("Preparing your download…")
+                      }
+                    />
+                  </span>
                 }
               />
             );
           })}
         </ul>
+      )}
+
+      {previewed && (
+        <FilePreview
+          isOpen
+          onClose={() => {
+            setPreviewedId(null);
+            releasePdfPreviews(queryClient);
+          }}
+          files={previewableFiles.map(toPreviewFile)}
+          openedFileId={previewed.id}
+          onChangeFile={(file) => {
+            if (!file) return;
+            setPreviewedId(file.id);
+            releasePdfPreviews(queryClient, file.url_preview);
+          }}
+          handleDownloadFile={() => void triggerDownload(previewed)}
+          sidebarContent={
+            <PreviewDetails
+              name={previewed.filename}
+              mimeType={previewed.mime_type}
+              size={previewed.plaintext_size ?? previewed.size}
+            >
+              <dt>{t("Antivirus")}</dt>
+              <dd>
+                {previewed.scan_status === "clean"
+                  ? t("Scanned, no virus found")
+                  : t("Not scanned")}
+              </dd>
+              {transfer.confidential && (
+                <>
+                  <dt>{t("Encryption")}</dt>
+                  <dd>{t("Confidential file")}</dd>
+                </>
+              )}
+            </PreviewDetails>
+          }
+          pdfWorkerSrc={PDF_WORKER_SRC}
+          pdfAssetsUrl={PDF_ASSETS_URL}
+        />
       )}
 
       {isEncrypted && encryptionState === "need-key" && (
