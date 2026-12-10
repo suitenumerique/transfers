@@ -25,12 +25,13 @@ from core.api.serializers import DriveExportSerializer
 from core.api.throttling import DriveSaveThrottle
 from core.api.viewsets.download import (
     TRANSFER_NOT_FOUND_BODY,
+    can_retry_drive_save,
     denied_access_response,
     fetch_transfer_by_token,
     get_downloadable_file,
     record_file_download,
 )
-from core.enums import DeactivationReason, DriveExportStatus, TransferStatus
+from core.enums import DriveExportStatus
 from core.services import drive
 
 logger = logging.getLogger(__name__)
@@ -81,15 +82,8 @@ class SaveToDriveView(APIView):
             transfer_file_id=file_id,
             user=request.user,
         ).order_by("-created_at")
-        # A first save can close a one-shot link. Its bytes stay on S3 until
-        # ``pending_deletion_at``, so the user who started it may try again.
-        retry_grace = (
-            transfer.status == TransferStatus.PENDING_FILE_DELETION
-            and transfer.deactivation_reason == DeactivationReason.FIRST_DOWNLOAD
-            and transfer.pending_deletion_at is not None
-            and transfer.pending_deletion_at > timezone.now()
-            and previous.exists()
-        )
+        # A first save can close a one-shot link: its user may try again.
+        retry_grace = can_retry_drive_save(transfer, request.user, file_id)
         if not retry_grace:
             denied = denied_access_response(transfer)
             if denied is not None:
@@ -161,28 +155,31 @@ class DriveExportViewSet(mixins.RetrieveModelMixin, viewsets.GenericViewSet):
     def complete(self, request, pk=None):
         """Close the upload on Drive once the worker has uploaded the bytes."""
         export = self.get_object()
-        if export.status != DriveExportStatus.UPLOADED:
-            _expire_if_stale(export)
-            return Response(DriveExportSerializer(export).data)
-        try:
-            drive.upload_ended(drive.get_access_token(request), export.drive_item_id)
-        except drive.DriveAccountRefused as exc:
-            logger.warning("%s", exc)
-            return Response(DRIVE_ACCOUNT_REFUSED_RESPONSE, status=409)
-        except drive.DriveAuthError:
-            return Response(DRIVE_REAUTH_RESPONSE, status=403)
-        except drive.DriveError as exc:
-            logger.exception("Drive refused to close export %s", export.id)
-            if exc.status_code is None or exc.status_code >= 500:
-                return Response(DRIVE_ERROR_RESPONSE, status=502)
-            changes = {"status": DriveExportStatus.FAILED, "error": "rejected"}
-        else:
-            changes = {"status": DriveExportStatus.DONE}
-        # Another tab may have closed this export meanwhile: keep its outcome.
-        models.DriveExport.objects.filter(
-            id=export.id, status=DriveExportStatus.UPLOADED
-        ).update(**changes, updated_at=timezone.now())
-        export.refresh_from_db()
+        # Holding the row lock during the Drive call serialises two tabs: the
+        # second one waits, then reads the outcome of the first.
+        with transaction.atomic():
+            export = models.DriveExport.objects.select_for_update().get(pk=export.pk)
+            if export.status != DriveExportStatus.UPLOADED:
+                _expire_if_stale(export)
+                return Response(DriveExportSerializer(export).data)
+            try:
+                drive.upload_ended(
+                    drive.get_access_token(request), export.drive_item_id
+                )
+            except drive.DriveAccountRefused as exc:
+                logger.warning("%s", exc)
+                return Response(DRIVE_ACCOUNT_REFUSED_RESPONSE, status=409)
+            except drive.DriveAuthError:
+                return Response(DRIVE_REAUTH_RESPONSE, status=403)
+            except drive.DriveError as exc:
+                logger.exception("Drive refused to close export %s", export.id)
+                if exc.status_code is None or exc.status_code >= 500:
+                    return Response(DRIVE_ERROR_RESPONSE, status=502)
+                export.status = DriveExportStatus.FAILED
+                export.error = "rejected"
+            else:
+                export.status = DriveExportStatus.DONE
+            export.save(update_fields=["status", "error", "updated_at"])
         return Response(DriveExportSerializer(export).data)
 
 

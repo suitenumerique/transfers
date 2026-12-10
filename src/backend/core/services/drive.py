@@ -31,7 +31,7 @@ class DriveAuthError(DriveError):
 
 
 class DriveAccountRefused(DriveError):
-    """Drive refused a valid access token.
+    """Drive refused an access token that the identity provider accepts.
 
     Usually the user never opened Drive: its resource server does not create
     accounts. Signing in again does not help, so the user must open Drive.
@@ -62,6 +62,27 @@ def get_access_token(request) -> str:
     return token
 
 
+def _token_is_active(token: str) -> bool:
+    """Ask the identity provider whether it still accepts ``token``.
+
+    A sign-out elsewhere revokes the token before its local expiry. Drive then
+    answers 401, like it does for a user it does not know.
+    """
+    try:
+        response = requests.get(
+            settings.OIDC_OP_USER_ENDPOINT,
+            headers={"Authorization": f"Bearer {token}"},
+            timeout=API_TIMEOUT,
+        )
+    except requests.RequestException as exc:
+        raise DriveError(f"The identity provider could not be reached: {exc}") from exc
+    if response.status_code in (401, 403):
+        return False
+    if not response.ok:
+        raise DriveError(f"The identity provider returned {response.status_code}.")
+    return True
+
+
 def _call(method: str, path: str, token: str, **kwargs) -> dict:
     base = settings.DRIVE_CONFIG["base_url"].rstrip("/")
     try:
@@ -74,8 +95,9 @@ def _call(method: str, path: str, token: str, **kwargs) -> dict:
         )
     except requests.RequestException as exc:
         raise DriveError(f"Drive call {method} {path} failed: {exc}") from exc
-    # The token is fresh: ``get_access_token`` refreshes an expired one.
     if response.status_code == 401:
+        if not _token_is_active(token):
+            raise DriveAuthError("The identity provider revoked the access token.")
         raise DriveAccountRefused(
             f"Drive refused the access token: {response.text[:ERROR_BODY_MAX_LENGTH]}",
             status_code=401,

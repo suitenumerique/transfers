@@ -1,14 +1,18 @@
 """Tests for saving transfer files to the user's Drive."""
 
 import base64
+import json
+import threading
 from datetime import timedelta
 from unittest.mock import patch
 
 from django.conf import settings
+from django.db import connection
 from django.utils import timezone
 
 import pytest
 import responses
+from rest_framework.test import APIClient
 
 from core.enums import (
     ActorType,
@@ -245,6 +249,24 @@ class TestSaveToDrive:
         assert response.status_code == 502
         assert not DriveExport.objects.exists()
 
+    def test_page_loads_for_the_export_owner_after_a_one_shot_close(
+        self, recipient_client, recipient, api_client
+    ):
+        transfer = _encrypted_transfer()
+        transfer_file = _file(transfer)
+        DriveExport.objects.create(
+            transfer_file=transfer_file, user=recipient, drive_item_id="x"
+        )
+        transfer.deactivate(DeactivationReason.FIRST_DOWNLOAD)
+        url = f"/api/v1.0/downloads/{transfer.public_token}/"
+
+        assert recipient_client.get(url).status_code == 200
+
+        api_client.force_authenticate(user=UserFactory())
+        response = api_client.get(url)
+        assert response.status_code == 403
+        assert response.data["reason"] == "deactivated"
+
     def test_not_found_when_disabled(self, recipient_client, settings):
         settings.DRIVE_SAVE_ENABLED = False
         transfer = _encrypted_transfer()
@@ -283,19 +305,26 @@ class TestSaveToDrive:
         assert response.data["reason"] == "drive_reauth"
 
     @responses.activate
-    def test_asks_to_open_drive_when_drive_refuses_a_valid_token(
-        self, recipient_client, access_token
+    @pytest.mark.parametrize(
+        "userinfo_status,status,reason",
+        [
+            (200, 409, "drive_account_refused"),
+            (401, 403, "drive_reauth"),
+            (503, 502, "drive_error"),
+        ],
+    )
+    def test_asks_the_identity_provider_why_drive_refused_the_token(
+        self, recipient_client, access_token, settings, userinfo_status, status, reason
     ):
+        settings.OIDC_OP_USER_ENDPOINT = "https://idp.test/userinfo"
+        responses.add(responses.POST, f"{DRIVE_API}/items/", status=401)
         responses.add(
-            responses.POST,
-            f"{DRIVE_API}/items/",
-            json={"detail": "Login failed: No user found for the given access token."},
-            status=401,
+            responses.GET, "https://idp.test/userinfo", json={}, status=userinfo_status
         )
         transfer = _encrypted_transfer()
         response = recipient_client.post(_save_url(transfer, _file(transfer)))
-        assert response.status_code == 409
-        assert response.data["reason"] == "drive_account_refused"
+        assert response.status_code == status
+        assert response.data["reason"] == reason
 
     @responses.activate
     def test_bad_gateway_when_drive_fails(self, recipient_client, access_token):
@@ -433,27 +462,54 @@ class TestCompleteDriveExport:
         assert response.data["status"] == DriveExportStatus.FAILED
         assert response.data["error"] == "rejected"
 
-    @responses.activate
-    def test_keeps_a_concurrent_success(
-        self, recipient_client, recipient, access_token
-    ):
+    @pytest.mark.django_db(transaction=True)
+    def test_concurrent_completions_close_once(self, recipient, access_token):
         export = self._export(recipient)
+        in_drive_call = threading.Event()
+        release = threading.Event()
+        drive_calls = []
 
-        def closed_by_another_tab(_request):
-            DriveExport.objects.filter(id=export.id).update(
-                status=DriveExportStatus.DONE
-            )
+        def upload_ended(_request):
+            drive_calls.append(1)
+            if len(drive_calls) == 1:
+                in_drive_call.set()
+                release.wait(5)
+                return (200, {}, json.dumps({"id": "drive-item-1"}))
+            # Drive refuses to close an upload twice.
             return (400, {}, "")
 
-        responses.add_callback(
-            responses.POST,
-            f"{DRIVE_API}/items/drive-item-1/upload-ended/",
-            callback=closed_by_another_tab,
-        )
+        statuses = {}
 
-        response = recipient_client.post(_complete_url(export))
+        def complete(name):
+            client = APIClient()
+            client.force_authenticate(user=recipient)
+            try:
+                statuses[name] = client.post(_complete_url(export)).data["status"]
+            finally:
+                connection.close()
 
-        assert response.data["status"] == DriveExportStatus.DONE
+        with responses.RequestsMock() as mocked:
+            mocked.add_callback(
+                responses.POST,
+                f"{DRIVE_API}/items/drive-item-1/upload-ended/",
+                callback=upload_ended,
+            )
+            first = threading.Thread(target=complete, args=("first",))
+            first.start()
+            assert in_drive_call.wait(5)
+            second = threading.Thread(target=complete, args=("second",))
+            second.start()
+            # Without the row lock, the second call reaches Drive meanwhile.
+            second.join(0.5)
+            release.set()
+            first.join(5)
+            second.join(5)
+
+        assert len(drive_calls) == 1
+        assert statuses == {
+            "first": DriveExportStatus.DONE,
+            "second": DriveExportStatus.DONE,
+        }
 
     @pytest.mark.parametrize(
         "status,age",
