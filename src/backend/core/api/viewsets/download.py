@@ -291,6 +291,33 @@ def record_file_download(transfer, transfer_file, request, extra_payload=None):
                     )
 
 
+def in_first_download_grace(transfer) -> bool:
+    """Whether a first download closed the link and its bytes are still on S3."""
+    return (
+        transfer.status == TransferStatus.PENDING_FILE_DELETION
+        and transfer.deactivation_reason == DeactivationReason.FIRST_DOWNLOAD
+        and transfer.pending_deletion_at is not None
+        and transfer.pending_deletion_at > timezone.now()
+    )
+
+
+def can_retry_drive_save(transfer, user, file_id=None) -> bool:
+    """Whether ``user`` may still reach a one-shot transfer closed by a first
+    download, to retry a Drive save they started on it.
+
+    A Drive export of the user proves they started that save, like the resume
+    token of a download.
+    """
+    if not user.is_authenticated or not in_first_download_grace(transfer):
+        return False
+    exports = models.DriveExport.objects.filter(
+        transfer_file__transfer=transfer, user=user
+    )
+    if file_id is not None:
+        exports = exports.filter(transfer_file_id=file_id)
+    return exports.exists()
+
+
 class DownloadTransferView(APIView):
     """Get transfer info for the download page."""
 
@@ -302,9 +329,11 @@ class DownloadTransferView(APIView):
         if transfer is None:
             return Response(TRANSFER_NOT_FOUND_BODY, status=404)
 
-        denied = denied_access_response(transfer)
-        if denied is not None:
-            return denied
+        # The page must load for the user to retry a failed Drive save.
+        if not can_retry_drive_save(transfer, request.user):
+            denied = denied_access_response(transfer)
+            if denied is not None:
+                return denied
 
         _record_visitor_event(
             transfer,
@@ -339,12 +368,7 @@ class DownloadFileView(APIView):
         resuming = _resume_token_valid(
             request.query_params.get("resume"), transfer, file_id
         )
-        resume_grace = resuming and (
-            transfer.status == TransferStatus.PENDING_FILE_DELETION
-            and transfer.deactivation_reason == DeactivationReason.FIRST_DOWNLOAD
-            and transfer.pending_deletion_at is not None
-            and transfer.pending_deletion_at > timezone.now()
-        )
+        resume_grace = resuming and in_first_download_grace(transfer)
         if not resume_grace:
             denied = denied_access_response(transfer)
             if denied is not None:
