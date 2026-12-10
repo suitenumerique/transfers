@@ -439,7 +439,9 @@ export function TransferForm() {
       // which beats parking the sender on a spinner for a 50-recipient
       // send. Suppress the route-change confirm; see the ref's declaration.
       isSubmittingRef.current = true;
-      if (confidential && keyFragment) rememberTransferKey(result.id, keyFragment);
+      if (confidential && keyFragment) {
+        rememberTransferKey(result.id, keyFragment, result.expires_at);
+      }
       navigate({
         to: "/confirm/$id",
         params: { id: result.id },

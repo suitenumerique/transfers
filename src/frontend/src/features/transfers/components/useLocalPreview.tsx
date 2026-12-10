@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { FilePreview } from "@gouvfr-lasuite/ui-components";
-import { PDF_ASSETS_URL, PDF_WORKER_SRC } from "../utils/preview";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  PDF_ASSETS_URL,
+  PDF_WORKER_SRC,
+  releasePdfPreviews,
+} from "../utils/preview";
 import { PreviewDetails } from "./PreviewDetails";
 
 export interface LocalFile {
@@ -17,6 +22,7 @@ interface Opened {
 // reads them through blob: URLs, released when the preview closes.
 export function useLocalPreview() {
   const [opened, setOpened] = useState<Opened | null>(null);
+  const queryClient = useQueryClient();
   const urlsRef = useRef<string[]>([]);
 
   const release = () => {
@@ -38,6 +44,7 @@ export function useLocalPreview() {
   const close = () => {
     release();
     setOpened(null);
+    releasePdfPreviews(queryClient);
   };
 
   const current = opened?.files.find((f) => f.id === opened.currentId);
@@ -49,6 +56,7 @@ export function useLocalPreview() {
       onChangeFile={(file) => {
         if (file && file.id !== opened.currentId) {
           setOpened({ ...opened, currentId: file.id });
+          releasePdfPreviews(queryClient, file.url_preview);
         }
       }}
       files={opened.files.map((f) => ({

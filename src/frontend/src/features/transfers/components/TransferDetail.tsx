@@ -223,6 +223,10 @@ export function TransferDetail({
     transfer.status === "active",
   );
   const isActive = transfer.status === "active" && !deadlinePassed;
+  // A closed transfer never opens again: its key is of no use any more.
+  useEffect(() => {
+    if (transfer.confidential && !isActive) forgetTransferKey(transfer.id);
+  }, [transfer.confidential, transfer.id, isActive]);
   // Only recipients whose first send failed (or never happened) can be
   // retried — backend resend task filters on email_sent_at IS NULL.
   const hasPendingRecipients = transfer.recipients.some(
