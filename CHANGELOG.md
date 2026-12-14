@@ -8,6 +8,18 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Security
+
+- 🔒(deps) move the backend image to Python 3.14.11 (CVE-2026-119170) with
+  uv 0.13.15
+- 🔒(deps) refresh libssl3t64 to 3.5.10-1~deb13u1 (CVE-2026-84786,
+  CVE-2026-88823, CVE-2026-95691, CVE-2026-95692, CVE-2026-107493,
+  CVE-2026-107494, CVE-2026-107496, CVE-2026-121482, CVE-2026-124709) and
+  libc6 to 2.41-12+deb13u6 (CVE-2026-84243, CVE-2026-136270) in the
+  backend images
+- 🔒(deps) bump Vite to 8.1.7 (CVE-2026-140097): the flaw only affects a
+  dev server open to the network, not the production build
+
 ## [0.6.1] - 2026-12-03
 
 ### Security
