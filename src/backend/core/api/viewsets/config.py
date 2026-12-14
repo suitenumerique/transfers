@@ -75,6 +75,7 @@ class ConfigView(drf.views.APIView):
                 "api_url": drive_config.get("api_url", "/api/v1.0"),
                 "app_name": drive_config.get("app_name", "Drive"),
                 "save_enabled": drive.save_enabled(),
+                "save_max_file_size": settings.DRIVE_SAVE_MAX_FILE_SIZE,
             }
 
         # Surface the LaGaufre widget only when both URLs are configured —

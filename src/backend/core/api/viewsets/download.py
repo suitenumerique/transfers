@@ -25,6 +25,7 @@ from core.api.utils import log_agent_event
 from core.enums import (
     ActorType,
     DeactivationReason,
+    DriveExportStatus,
     ScanStatus,
     TransferEventType,
     TransferStatus,
@@ -310,12 +311,35 @@ def can_retry_drive_save(transfer, user, file_id=None) -> bool:
     """
     if not user.is_authenticated or not in_first_download_grace(transfer):
         return False
-    exports = models.DriveExport.objects.filter(
-        transfer_file__transfer=transfer, user=user
+    # Only the last export of each file counts: once a file is saved, saving
+    # it again would hand it out again.
+    latest = (
+        models.DriveExport.objects.filter(transfer_file__transfer=transfer, user=user)
+        .order_by("transfer_file_id", "-created_at")
+        .distinct("transfer_file_id")
     )
-    if file_id is not None:
-        exports = exports.filter(transfer_file_id=file_id)
-    return exports.exists()
+    unsaved = {
+        export.transfer_file_id
+        for export in latest
+        if export.status != DriveExportStatus.DONE
+    }
+    return file_id in unsaved if file_id is not None else bool(unsaved)
+
+
+def drive_save_failed(transfer, user, file_id) -> bool:
+    """Whether ``user`` may still download a file of a one-shot transfer closed
+    by a first download, because their last Drive save of that file failed.
+    """
+    if not user.is_authenticated or not in_first_download_grace(transfer):
+        return False
+    last = (
+        models.DriveExport.objects.filter(
+            transfer_file__transfer=transfer, transfer_file_id=file_id, user=user
+        )
+        .order_by("-created_at")
+        .first()
+    )
+    return last is not None and last.status == DriveExportStatus.FAILED
 
 
 class DownloadTransferView(APIView):
@@ -368,8 +392,11 @@ class DownloadFileView(APIView):
         resuming = _resume_token_valid(
             request.query_params.get("resume"), transfer, file_id
         )
-        resume_grace = resuming and in_first_download_grace(transfer)
-        if not resume_grace:
+        # A recipient whose Drive save failed falls back on a browser download.
+        in_grace = (
+            resuming and in_first_download_grace(transfer)
+        ) or drive_save_failed(transfer, request.user, file_id)
+        if not in_grace:
             denied = denied_access_response(transfer)
             if denied is not None:
                 return denied

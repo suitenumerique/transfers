@@ -9,6 +9,8 @@ export interface DriveConfig {
   app_name: string;
   // Signed-in recipients may save non-confidential transfer files to Drive.
   save_enabled: boolean;
+  // In bytes: the API refuses to save a larger file to Drive.
+  save_max_file_size: number;
 }
 
 export interface LaGaufreConfig {

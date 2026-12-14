@@ -593,6 +593,8 @@ export function DownloadView({
     !!user &&
     !transfer.confidential &&
     !!transfer.encryption_key;
+  const fitsDrive = (file: (typeof transfer.files)[number]) =>
+    !!drive && (file.plaintext_size ?? file.size) <= drive.save_max_file_size;
   const onDriveFailure = (fileId: string, failure: DriveSaveFailure) => {
     if (!drive) return;
     const name = transfer.files.find((f) => f.id === fileId)?.filename ?? "";
@@ -694,7 +696,8 @@ export function DownloadView({
   const anyDriveSaving = [...driveStates.values()].some(
     (s) => s.kind === "saving",
   );
-  const driveUnsavedIds = downloadableFiles
+  const driveSavableFiles = downloadableFiles.filter(fitsDrive);
+  const driveUnsavedIds = driveSavableFiles
     .filter((f) => {
       const kind = driveStates.get(f.id)?.kind;
       return kind !== "done" && kind !== "saving";
@@ -709,7 +712,7 @@ export function DownloadView({
     file: (typeof transfer.files)[number],
     downloadable: boolean,
   ) => {
-    if (!canSaveToDrive || !drive) return null;
+    if (!canSaveToDrive || !drive || !fitsDrive(file)) return null;
     const state = driveStates.get(file.id);
     if (state?.kind === "done") {
       return (
@@ -1203,7 +1206,7 @@ export function DownloadView({
                   : t("Download all")}
             </Button>
           )}
-          {canSaveToDrive && drive && downloadableFiles.length > 0 && (
+          {canSaveToDrive && drive && driveSavableFiles.length > 0 && (
             <Button
               color="neutral"
               variant="secondary"

@@ -132,6 +132,36 @@ def create_file(token: str, filename: str, size: int) -> dict:
     return item
 
 
+def item_exists(token: str, item_id: str) -> bool:
+    """Whether the item is still in the user's Drive, out of the trash.
+
+    Drive answers 404 once it purged the item, and fills ``deleted_at``
+    while the item is in the trash.
+    """
+    item = _get_item(token, item_id)
+    return item is not None and item.get("deleted_at") is None
+
+
+def upload_was_ended(token: str, item_id: str) -> bool:
+    """Whether Drive already accepted the end of this upload.
+
+    Drive deletes an upload that it refuses, and answers 400 to a second
+    ``upload-ended``: a kept item out of ``pending`` was accepted.
+    """
+    item = _get_item(token, item_id)
+    return item is not None and item.get("upload_state") not in (None, "pending")
+
+
+def _get_item(token: str, item_id: str) -> dict | None:
+    try:
+        item = _call("GET", f"items/{item_id}/", token)
+    except DriveError as exc:
+        if exc.status_code == 404:
+            return None
+        raise
+    return item if isinstance(item, dict) else None
+
+
 def upload_ended(token: str, item_id: str) -> dict:
     """Tell Drive that the bytes are in place, so it checks and publishes the file."""
     return _call("POST", f"items/{item_id}/upload-ended/", token)

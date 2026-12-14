@@ -326,6 +326,7 @@ Drive returns, and the next call from the page closes the upload.
 | `DRIVE_SAVE_ENABLED` | Yes | `False` | Show the "Save to Drive" buttons on the download page |
 | `OIDC_STORE_ACCESS_TOKEN` | Yes | `False` | Keep the OIDC access token in the session. Required by `DRIVE_SAVE_ENABLED` |
 | `DRIVE_UPLOAD_ACL` | No | `private` | Must equal `AWS_S3_UPLOAD_ACL` on Drive. Sent with the upload when Drive signs an ACL |
+| `DRIVE_SAVE_MAX_FILE_SIZE` | No | `5368709120` (5 GiB) | Largest file a recipient can save to Drive. The upload is a single PUT, and S3 refuses more than 5 GiB |
 | `API_DRIVE_SAVE_THROTTLE_RATE` | No | `100/hour` | Files a user may save to Drive |
 
 When the access token expires and cannot be refreshed, the page asks the

@@ -49,7 +49,11 @@ class TestConfigView:
 
         assert response.status_code == 200
         assert "DRIVE" in response.data
-        assert response.data["DRIVE"] == {**drive_config, "save_enabled": False}
+        assert response.data["DRIVE"] == {
+            **drive_config,
+            "save_enabled": False,
+            "save_max_file_size": 5 * 1024 * 1024 * 1024,
+        }
 
     def test_drive_save_enabled_follows_setting(self, api_client, settings):
         settings.DRIVE_SAVE_ENABLED = True

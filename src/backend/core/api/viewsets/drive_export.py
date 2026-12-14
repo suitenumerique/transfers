@@ -9,6 +9,7 @@ Drive with the user's OIDC access token.
 import logging
 from datetime import timedelta
 
+from django.conf import settings
 from django.db import transaction
 from django.http import Http404
 from django.utils import timezone
@@ -64,24 +65,42 @@ def _drive_save_enabled_or_404():
         raise Http404
 
 
+def _drive_error_response(exc: drive.DriveError, action: str) -> Response:
+    if isinstance(exc, drive.DriveAccountRefused):
+        logger.warning("%s", exc)
+        return Response(DRIVE_ACCOUNT_REFUSED_RESPONSE, status=409)
+    if isinstance(exc, drive.DriveAuthError):
+        return Response(DRIVE_REAUTH_RESPONSE, status=403)
+    logger.exception("Drive refused to %s", action)
+    return Response(DRIVE_ERROR_RESPONSE, status=502)
+
+
 class SaveToDriveView(APIView):
     """Start a copy of one transfer file into the user's Drive."""
 
     permission_classes = [IsAuthenticated]
     throttle_classes = [DriveSaveThrottle]
 
-    @extend_schema(tags=["drive"], request=None, responses={202: DriveExportSerializer})
+    @extend_schema(
+        tags=["drive"],
+        request=None,
+        responses={200: DriveExportSerializer, 202: DriveExportSerializer},
+    )
     def post(self, request, public_token, file_id):
         """POST /downloads/{public_token}/files/{file_id}/save-to-drive/"""
         _drive_save_enabled_or_404()
         transfer = fetch_transfer_by_token(public_token, request)
         if transfer is None:
             return Response(TRANSFER_NOT_FOUND_BODY, status=404)
-        previous = models.DriveExport.objects.filter(
-            transfer_file__transfer=transfer,
-            transfer_file_id=file_id,
-            user=request.user,
-        ).order_by("-created_at")
+        checked = self._savable_file(request, transfer, file_id)
+        if isinstance(checked, Response):
+            return checked
+        transfer_file, retry_grace = checked
+        return self._start_export(request, transfer, transfer_file, retry_grace)
+
+    @staticmethod
+    def _savable_file(request, transfer, file_id):
+        """Return the file and whether the one-shot grace applies, or a refusal."""
         # A first save can close a one-shot link: its user may try again.
         retry_grace = can_retry_drive_save(transfer, request.user, file_id)
         if not retry_grace:
@@ -99,28 +118,50 @@ class SaveToDriveView(APIView):
         transfer_file, refused = get_downloadable_file(transfer, file_id)
         if refused is not None:
             return refused
-
-        # After a new sign-in, the page asks again: resume the open export
-        # instead of a second Drive item.
-        ongoing = previous.filter(status__in=IN_PROGRESS).first()
-        if ongoing is not None and not _expire_if_stale(ongoing):
-            return Response(DriveExportSerializer(ongoing).data, status=202)
-
-        try:
-            token = drive.get_access_token(request)
-            item = drive.create_file(
-                token, transfer_file.filename, transfer_file.plaintext_size
+        if transfer_file.plaintext_size > settings.DRIVE_SAVE_MAX_FILE_SIZE:
+            return Response(
+                {
+                    "detail": "This file is too large to be saved to Drive.",
+                    "reason": "too_large",
+                },
+                status=409,
             )
-        except drive.DriveAccountRefused as exc:
-            logger.warning("%s", exc)
-            return Response(DRIVE_ACCOUNT_REFUSED_RESPONSE, status=409)
-        except drive.DriveAuthError:
-            return Response(DRIVE_REAUTH_RESPONSE, status=403)
-        except drive.DriveError:
-            logger.exception("Drive refused to create %s", transfer_file.id)
-            return Response(DRIVE_ERROR_RESPONSE, status=502)
+        return transfer_file, retry_grace
 
+    @staticmethod
+    def _start_export(request, transfer, transfer_file, retry_grace):
+        previous = models.DriveExport.objects.filter(
+            transfer_file=transfer_file, user=request.user
+        ).order_by("-created_at")
+        # The file row lock serialises two tabs: the second one waits, then
+        # resumes the export of the first instead of a second Drive item.
         with transaction.atomic():
+            models.TransferFile.objects.select_for_update().filter(
+                pk=transfer_file.pk
+            ).first()
+            if not retry_grace:
+                # Checked again: the request that held the lock may have closed
+                # a one-shot link.
+                transfer.refresh_from_db()
+                denied = denied_access_response(transfer)
+                if denied is not None:
+                    return denied
+            ongoing = previous.filter(status__in=IN_PROGRESS).first()
+            if ongoing is not None and not _expire_if_stale(ongoing):
+                return Response(DriveExportSerializer(ongoing).data, status=202)
+
+            # A file already in the user's Drive is not copied again.
+            saved = previous.filter(status=DriveExportStatus.DONE).first()
+            try:
+                token = drive.get_access_token(request)
+                if saved is not None and drive.item_exists(token, saved.drive_item_id):
+                    return Response(DriveExportSerializer(saved).data, status=200)
+                item = drive.create_file(
+                    token, transfer_file.filename, transfer_file.plaintext_size
+                )
+            except drive.DriveError as exc:
+                return _drive_error_response(exc, f"save {transfer_file.id}")
+
             export = models.DriveExport.objects.create(
                 transfer_file=transfer_file,
                 user=request.user,
@@ -163,20 +204,29 @@ class DriveExportViewSet(mixins.RetrieveModelMixin, viewsets.GenericViewSet):
                 _expire_if_stale(export)
                 return Response(DriveExportSerializer(export).data)
             try:
-                drive.upload_ended(
-                    drive.get_access_token(request), export.drive_item_id
-                )
-            except drive.DriveAccountRefused as exc:
-                logger.warning("%s", exc)
-                return Response(DRIVE_ACCOUNT_REFUSED_RESPONSE, status=409)
-            except drive.DriveAuthError:
-                return Response(DRIVE_REAUTH_RESPONSE, status=403)
+                token = drive.get_access_token(request)
+                drive.upload_ended(token, export.drive_item_id)
             except drive.DriveError as exc:
-                logger.exception("Drive refused to close export %s", export.id)
-                if exc.status_code is None or exc.status_code >= 500:
-                    return Response(DRIVE_ERROR_RESPONSE, status=502)
-                export.status = DriveExportStatus.FAILED
-                export.error = "rejected"
+                # Only a 4xx about the file itself means that Drive refuses it.
+                refused = (
+                    type(exc) is drive.DriveError
+                    and exc.status_code is not None
+                    and exc.status_code < 500
+                )
+                if not refused:
+                    return _drive_error_response(exc, f"close export {export.id}")
+                # Drive refuses a second call: the answer to an accepted first
+                # call can be lost.
+                try:
+                    accepted = drive.upload_was_ended(token, export.drive_item_id)
+                except drive.DriveError as check_exc:
+                    return _drive_error_response(check_exc, f"check export {export.id}")
+                if accepted:
+                    export.status = DriveExportStatus.DONE
+                else:
+                    logger.exception("Drive refused to close export %s", export.id)
+                    export.status = DriveExportStatus.FAILED
+                    export.error = "rejected"
             else:
                 export.status = DriveExportStatus.DONE
             export.save(update_fields=["status", "error", "updated_at"])

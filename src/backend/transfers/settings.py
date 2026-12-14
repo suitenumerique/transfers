@@ -425,6 +425,13 @@ class Base(Configuration):
     DRIVE_SAVE_ENABLED = values.BooleanValue(
         False, environ_name="DRIVE_SAVE_ENABLED", environ_prefix=None
     )
+    # The worker sends a file to Drive in one PUT, and S3 refuses more than
+    # 5 GiB in one PUT. Raise it only if Drive's storage accepts more.
+    DRIVE_SAVE_MAX_FILE_SIZE = values.PositiveIntegerValue(
+        5 * 1024 * 1024 * 1024,
+        environ_name="DRIVE_SAVE_MAX_FILE_SIZE",
+        environ_prefix=None,
+    )
     # Must equal Drive's AWS_S3_UPLOAD_ACL: sent with the upload when Drive
     # signs an ACL in its presigned URL.
     DRIVE_UPLOAD_ACL = values.Value(
