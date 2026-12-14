@@ -63,6 +63,7 @@ export function failureFromError(error: unknown): DriveSaveFailure {
   const reason = (error.body as { reason?: string } | undefined)?.reason;
   if (reason === "drive_reauth") return "reauth";
   if (reason === "drive_account_refused") return "account_refused";
+  if (reason === "drive_rejected") return "rejected";
   return "error";
 }
 

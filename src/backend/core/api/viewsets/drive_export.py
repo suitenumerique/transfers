@@ -46,6 +46,10 @@ DRIVE_ACCOUNT_REFUSED_RESPONSE = {
     "reason": "drive_account_refused",
 }
 DRIVE_ERROR_RESPONSE = {"detail": "Drive did not answer.", "reason": "drive_error"}
+DRIVE_REJECTED_RESPONSE = {
+    "detail": "Drive refused this file.",
+    "reason": "drive_rejected",
+}
 
 IN_PROGRESS = (
     DriveExportStatus.PENDING,
@@ -160,6 +164,12 @@ class SaveToDriveView(APIView):
                     token, transfer_file.filename, transfer_file.plaintext_size
                 )
             except drive.DriveError as exc:
+                # Drive answers 400 to a file name or type that it refuses.
+                if type(exc) is drive.DriveError and exc.status_code == 400:
+                    logger.warning(
+                        "Drive refused to create %s: %s", transfer_file.id, exc
+                    )
+                    return Response(DRIVE_REJECTED_RESPONSE, status=409)
                 return _drive_error_response(exc, f"save {transfer_file.id}")
 
             export = models.DriveExport.objects.create(

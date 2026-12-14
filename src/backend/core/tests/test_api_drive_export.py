@@ -565,6 +565,21 @@ class TestSaveToDrive:
         assert not DriveExport.objects.exists()
         assert not TransferEvent.objects.exists()
 
+    @responses.activate
+    def test_tells_that_drive_refuses_the_file(self, recipient_client, access_token):
+        responses.add(
+            responses.POST,
+            f"{DRIVE_API}/items/",
+            status=400,
+            json={"filename": ["This file extension is not allowed."]},
+        )
+        transfer = _encrypted_transfer()
+        response = recipient_client.post(_save_url(transfer, _file(transfer)))
+        assert response.status_code == 409
+        assert response.data["reason"] == "drive_rejected"
+        assert not DriveExport.objects.exists()
+        assert not TransferEvent.objects.exists()
+
 
 @pytest.mark.django_db
 class TestSaveFileToDriveTask:

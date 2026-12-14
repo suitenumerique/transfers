@@ -44,6 +44,11 @@ describe("failureFromError", () => {
     expect(failureFromError(error)).toBe("account_refused");
   });
 
+  it("reports a file that Drive refuses", () => {
+    const error = new ApiError("x", 409, { reason: "drive_rejected" });
+    expect(failureFromError(error)).toBe("rejected");
+  });
+
   it("reports any other error", () => {
     expect(failureFromError(new ApiError("x", 502, {}))).toBe("error");
     expect(failureFromError(new Error("network"))).toBe("error");
