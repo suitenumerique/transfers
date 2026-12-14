@@ -79,6 +79,14 @@ def _drive_error_response(exc: drive.DriveError, action: str) -> Response:
     return Response(DRIVE_ERROR_RESPONSE, status=502)
 
 
+def _save_access(transfer, user, file_id):
+    """Return whether the one-shot retry grace applies, and the refusal if any."""
+    # A first save can close a one-shot link: its user may try again.
+    if can_retry_drive_save(transfer, user, file_id):
+        return True, None
+    return False, denied_access_response(transfer)
+
+
 class SaveToDriveView(APIView):
     """Start a copy of one transfer file into the user's Drive."""
 
@@ -99,18 +107,14 @@ class SaveToDriveView(APIView):
         checked = self._savable_file(request, transfer, file_id)
         if isinstance(checked, Response):
             return checked
-        transfer_file, retry_grace = checked
-        return self._start_export(request, transfer, transfer_file, retry_grace)
+        return self._start_export(request, transfer, transfer_file=checked)
 
     @staticmethod
     def _savable_file(request, transfer, file_id):
-        """Return the file and whether the one-shot grace applies, or a refusal."""
-        # A first save can close a one-shot link: its user may try again.
-        retry_grace = can_retry_drive_save(transfer, request.user, file_id)
-        if not retry_grace:
-            denied = denied_access_response(transfer)
-            if denied is not None:
-                return denied
+        """Return the file to save, or a refusal."""
+        _retry_grace, denied = _save_access(transfer, request.user, file_id)
+        if denied is not None:
+            return denied
         if transfer.confidential or not transfer.encryption_key:
             return Response(
                 {
@@ -130,10 +134,10 @@ class SaveToDriveView(APIView):
                 },
                 status=409,
             )
-        return transfer_file, retry_grace
+        return transfer_file
 
     @staticmethod
-    def _start_export(request, transfer, transfer_file, retry_grace):
+    def _start_export(request, transfer, transfer_file):
         previous = models.DriveExport.objects.filter(
             transfer_file=transfer_file, user=request.user
         ).order_by("-created_at")
@@ -143,13 +147,12 @@ class SaveToDriveView(APIView):
             models.TransferFile.objects.select_for_update().filter(
                 pk=transfer_file.pk
             ).first()
-            if not retry_grace:
-                # Checked again: the request that held the lock may have closed
-                # a one-shot link.
-                transfer.refresh_from_db()
-                denied = denied_access_response(transfer)
-                if denied is not None:
-                    return denied
+            # Checked again: the request that held the lock may have closed
+            # a one-shot link, or saved the file.
+            transfer.refresh_from_db()
+            retry_grace, denied = _save_access(transfer, request.user, transfer_file.id)
+            if denied is not None:
+                return denied
             ongoing = previous.filter(status__in=IN_PROGRESS).first()
             if ongoing is not None and not _expire_if_stale(ongoing):
                 return Response(DriveExportSerializer(ongoing).data, status=202)

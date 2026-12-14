@@ -344,8 +344,10 @@ OIDC_RS_CLIENT_SECRET=...
 OIDC_RS_ALLOWED_AUDIENCES=[..., "<OIDC_RP_CLIENT_ID of Transfers>"]
 ```
 
-The default `EXTERNAL_API` of Drive already allows the `create` and
-`upload_ended` actions on items. Drive signs the upload URL for
+The default `EXTERNAL_API` of Drive already allows the `create`,
+`retrieve` and `upload_ended` actions on items. A custom `EXTERNAL_API`
+must keep these three actions: Transfers reads an item to find a saved
+file and to check a refused upload end. Drive signs the upload URL for
 `AWS_S3_UPLOAD_POLICY_EXPIRATION` seconds (60 by default): the worker must
 start the upload in that time, so keep the worker queue short.
 

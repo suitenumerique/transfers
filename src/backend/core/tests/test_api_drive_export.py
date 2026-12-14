@@ -3,6 +3,7 @@
 import base64
 import json
 import threading
+import time
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -40,6 +41,21 @@ KEY = bytes(range(32))
 KEY_FRAGMENT = base64.urlsafe_b64encode(KEY).decode().rstrip("=")
 CHUNK_SIZE = 16
 PLAINTEXT = b"The quick brown fox jumps over the lazy dog."
+
+
+def _waits_for_a_row_lock(timeout=5):
+    """Whether a request of another thread waits for a row lock in this database."""
+    deadline = time.monotonic() + timeout
+    with connection.cursor() as cursor:
+        while time.monotonic() < deadline:
+            cursor.execute(
+                "SELECT count(*) FROM pg_stat_activity"
+                " WHERE datname = current_database() AND wait_event_type = 'Lock'"
+            )
+            if cursor.fetchone()[0]:
+                return True
+            time.sleep(0.01)
+    return False
 
 
 def _save_url(transfer, transfer_file):
@@ -288,6 +304,31 @@ class TestSaveToDrive:
         assert page.status_code == 403
 
     @responses.activate
+    def test_checks_the_retry_grace_again_under_the_lock(
+        self, recipient_client, recipient, access_token
+    ):
+        transfer = _encrypted_transfer()
+        transfer_file = _file(transfer)
+        DriveExport.objects.create(
+            transfer_file=transfer_file,
+            user=recipient,
+            drive_item_id="x",
+            status=DriveExportStatus.FAILED,
+        )
+        transfer.deactivate(DeactivationReason.FIRST_DOWNLOAD)
+
+        # Another tab saves the file while this request waits for the lock.
+        with patch(
+            "core.api.viewsets.drive_export.can_retry_drive_save",
+            side_effect=[True, False],
+        ):
+            response = recipient_client.post(_save_url(transfer, transfer_file))
+
+        assert response.status_code == 403
+        assert response.data["reason"] == "deactivated"
+        assert DriveExport.objects.count() == 1
+
+    @responses.activate
     def test_retries_after_closing_a_one_shot_link(
         self, recipient_client, recipient, access_token
     ):
@@ -388,8 +429,7 @@ class TestSaveToDrive:
             assert in_drive_call.wait(5)
             second = threading.Thread(target=save, args=("second",))
             second.start()
-            # Without the row lock, the second call reaches Drive meanwhile.
-            second.join(0.5)
+            assert _waits_for_a_row_lock()
             release.set()
             first.join(5)
             second.join(5)
@@ -435,7 +475,7 @@ class TestSaveToDrive:
             assert in_drive_call.wait(5)
             second = threading.Thread(target=save, args=("second",))
             second.start()
-            second.join(0.5)
+            assert _waits_for_a_row_lock()
             release.set()
             first.join(5)
             second.join(5)
@@ -800,8 +840,7 @@ class TestCompleteDriveExport:
             assert in_drive_call.wait(5)
             second = threading.Thread(target=complete, args=("second",))
             second.start()
-            # Without the row lock, the second call reaches Drive meanwhile.
-            second.join(0.5)
+            assert _waits_for_a_row_lock()
             release.set()
             first.join(5)
             second.join(5)
