@@ -157,9 +157,8 @@ export function TransferDetail({
 
   const baseUrl = transferBaseUrl(transfer.public_token);
   // Every finalized transfer is encrypted; null chunk size = legacy plaintext.
-  // Encrypted files need the recipient SW to decrypt, which this detail page
-  // doesn't run — so per-file download is disabled and the sender uses the
-  // link instead.
+  // Encrypted files open in the download view below. When this page cannot
+  // decrypt them, the plain file list disables their download.
   const isEncrypted = transfer.encryption_chunk_size != null;
   // A deposit: files sent to this agent by someone without an account. Its
   // link opens for the owner alone, so there is nothing to share.

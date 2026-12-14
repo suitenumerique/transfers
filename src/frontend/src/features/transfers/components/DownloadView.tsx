@@ -232,6 +232,8 @@ export function DownloadView({
         settle(notice.requestId);
         if (notice.kind === "failed") {
           dropIframe(notice.requestId);
+          // The link may already count this file as downloaded.
+          interruptedRef.current.add(fileId);
         } else {
           setTimeout(() => dropIframe(notice.requestId), 5_000);
         }
@@ -668,8 +670,8 @@ export function DownloadView({
                 <Tooltip
                   content={
                     isOwner
-                      ? t("Single-use link. Deactivates after full download by another user.")
-                      : t("Single-use link. Deactivates after full download.")
+                      ? t("Single-use link. Deactivates once another user has downloaded or previewed every file.")
+                      : t("Single-use link. Deactivates once every file is downloaded or previewed.")
                   }
                   placement="top"
                 >

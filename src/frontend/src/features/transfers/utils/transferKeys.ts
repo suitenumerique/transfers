@@ -4,13 +4,14 @@
 // stays behind the sender's account. Each key goes once its transfer expires.
 const KEY_PREFIX = "transfer-key:";
 const keyStorageName = (transferId: string) => `${KEY_PREFIX}${transferId}`;
-// Also kept for this page's life, should storage be blocked.
-const sessionKeys = new Map<string, string>();
 
 interface StoredKey {
   fragment: string;
   expiresAt: string;
 }
+
+// Also kept for this page's life, should storage be blocked.
+const sessionKeys = new Map<string, StoredKey>();
 
 function parse(raw: string | null): StoredKey | null {
   try {
@@ -51,7 +52,7 @@ export function rememberTransferKey(
   expiresAt: string,
 ) {
   purgeExpiredTransferKeys();
-  sessionKeys.set(transferId, fragment);
+  sessionKeys.set(transferId, { fragment, expiresAt });
   try {
     localStorage.setItem(
       keyStorageName(transferId),
@@ -64,15 +65,18 @@ export function rememberTransferKey(
 
 export function recallTransferKey(transferId: string): string | null {
   purgeExpiredTransferKeys();
-  const known = sessionKeys.get(transferId);
-  if (known) return known;
+  let stored = sessionKeys.get(transferId) ?? null;
   try {
-    const stored = parse(localStorage.getItem(keyStorageName(transferId)));
-    if (!stored || hasExpired(stored)) return null;
-    return stored.fragment;
+    stored ??= parse(localStorage.getItem(keyStorageName(transferId)));
   } catch {
+    // Storage blocked: only this page's keys.
+  }
+  if (!stored) return null;
+  if (hasExpired(stored)) {
+    forgetTransferKey(transferId);
     return null;
   }
+  return stored.fragment;
 }
 
 export function forgetTransferKey(transferId: string) {

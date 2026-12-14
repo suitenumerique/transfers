@@ -34,6 +34,18 @@ describe("transferKeys", () => {
     expect(localStorage.getItem("other")).toBe("kept");
   });
 
+  it("drops a key that expires while the page stays open", async () => {
+    const keys = await load();
+    keys.rememberTransferKey("t1", "secret", "2030-01-01T00:00:00Z");
+    vi.useFakeTimers({ now: new Date("2030-01-02T00:00:00Z") });
+    try {
+      expect(keys.recallTransferKey("t1")).toBeNull();
+      expect(localStorage.getItem("transfer-key:t1")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("forgets a key", async () => {
     const keys = await load();
     keys.rememberTransferKey("t1", "secret", FUTURE);

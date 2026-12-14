@@ -47,7 +47,11 @@ function useDriveRelayAvailable(apiUrl: string | null) {
           // the buttons disabled.
           { credentials: "omit", signal: AbortSignal.timeout(5000) },
         );
-        return response.ok;
+        // A proxy can answer an unknown path with an HTML page.
+        return (
+          response.ok &&
+          (response.headers.get("content-type") ?? "").includes("json")
+        );
       } catch {
         return false;
       }
