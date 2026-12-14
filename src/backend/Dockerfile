@@ -2,7 +2,7 @@
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS base
 
 # Bump this to force an update of the apt repositories
-ENV MIN_UPDATE_DATE="2026-12-01"
+ENV MIN_UPDATE_DATE="2026-12-14"
 
 RUN <<EOR
 apt-get update
@@ -29,13 +29,13 @@ WORKDIR /app
 FROM base AS uv
 
 # Pin uv by SHA256 digest for supply chain security
-# Verify with: gh attestation verify --owner astral-sh oci://ghcr.io/astral-sh/uv:0.13.6
-# https://github.com/astral-sh/uv/releases/tag/0.13.6
+# Verify with: gh attestation verify --owner astral-sh oci://ghcr.io/astral-sh/uv:0.13.15
+# https://github.com/astral-sh/uv/releases/tag/0.13.15
 #
 # uv carries the SHA256 of every Python build it can install, so the Python
 # version below cannot move without it: 0.10.4 had no 3.14.7 and failed the
 # build with "No download found for request".
-COPY --from=ghcr.io/astral-sh/uv@sha256:af22a52f5eafef3d78e551599d405c02df61919d18028f0cea8eda93bc9986d0 /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv@sha256:9e1afff0fa28872489c48436636abdb8b81f1a7cb4ad2052e73cb28b834f0027 /uv /uvx /bin/
 
 RUN <<EOR
 apt-get update
@@ -58,7 +58,7 @@ ENV UV_PROJECT_ENVIRONMENT=/venv
 
 # Install Python via uv — integrity verified against SHA256 checksums embedded in the uv binary.
 # Uses python-build-standalone: most C deps (ssl, ffi, sqlite, zlib, lzma, bz2) are statically linked.
-RUN uv python install 3.14.10
+RUN uv python install 3.14.11
 
 # ---- Production dependencies ----
 FROM uv AS base-with-deps
@@ -94,7 +94,7 @@ EOR
 FROM uv AS python-runtime
 RUN <<EOR
 set -e
-PYDIR=$(dirname $(dirname $(uv python find 3.14.10)))
+PYDIR=$(dirname $(dirname $(uv python find 3.14.11)))
 rm -rf \
     $PYDIR/bin/idle* $PYDIR/bin/pip* $PYDIR/bin/pydoc* $PYDIR/bin/*-config \
     $PYDIR/include $PYDIR/share \
@@ -196,7 +196,7 @@ RUN mkdir -p /shared-libs/usr/lib /shared-libs/usr/share/misc && \
 # ---- Distroless production runtime ----
 # Uses cc-debian13 (C runtime only) + python-build-standalone from uv.
 # Debug with: docker run --entrypoint='' gcr.io/distroless/cc-debian13:debug-nonroot sh
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2 AS runtime-distroless-prod
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS runtime-distroless-prod
 # Not derived from ``base``, so it does not inherit the variable above.
 ARG DATA_DIR=/data
 ENV DJANGO_DATA_DIR=${DATA_DIR}
