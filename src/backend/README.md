@@ -38,6 +38,7 @@ core/
 | `transfer.py`     | `Transfer`         | list/retrieve, `deactivate`, `resend`, `events` |
 | `download.py`     | Public download    | Token-gated; serves presigned URLs to recipients |
 | `user.py`         | Current user       | OIDC profile bridge |
+| `drive_export.py` | `DriveExport`      | `save-to-drive` (start), `complete` (progress and closing step) |
 | `config.py`       | Frontend config    | Public runtime config (Drive URL, max sizes…) |
 
 ## Endpoints
@@ -61,6 +62,9 @@ All paths are prefixed by `/api/{API_VERSION}/` (e.g. `/api/v1.0/`).
 | GET | `users/me/` | Current OIDC user |
 | GET | `downloads/{public_token}/` | Public transfer view (no auth) |
 | GET | `downloads/{public_token}/files/{file_id}/download/` | Presigned redirect to file bytes |
+| POST | `downloads/{public_token}/files/{file_id}/save-to-drive/` | Start a copy of a file into the user's Drive |
+| GET | `drive-exports/{id}/` | Progress of a Drive copy |
+| POST | `drive-exports/{id}/complete/` | Close the upload on Drive once the worker has sent the bytes |
 | GET | `config/` | Frontend runtime config |
 
 ## Services
@@ -91,6 +95,8 @@ the scheduler the worker forks (`transfers/scheduler.py`). See also the
 
 - `import_drive_file_task` — enqueued by `add_file` when a `source_url`
   is provided. Streams the file server-side from Drive into S3.
+- `save_file_to_drive_task` — enqueued by `save-to-drive`. Decrypts the
+  file from S3 and PUTs it to the presigned URL that Drive returned.
 - `send_recipient_invitations_task` — enqueued by `finalize` (email
   mode) and `resend`. Only touches recipients with `email_sent_at IS
   NULL`, so calling it again is the natural retry path. Stamps

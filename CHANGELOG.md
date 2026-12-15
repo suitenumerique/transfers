@@ -19,6 +19,8 @@ and this project adheres to
 - ✨(frontend) show an icon for each file type and each history event (#54)
 - ✨(back) record the downloads and previews of each deposit in the history
   (#54)
+- ✨(drive) let a signed-in recipient save the files of a non-confidential
+  transfer to Drive (`DRIVE_SAVE_ENABLED`) (#62)
 
 ### Changed
 
@@ -51,6 +53,10 @@ and this project adheres to
 ### Deployment
 
 - Drive picker: the target Drive must set `SDK_ENABLED=True`.
+- Run the migrations (migration 0015).
+- Save to Drive: set `DRIVE_SAVE_ENABLED` and `OIDC_STORE_ACCESS_TOKEN` to
+  `True`. The other settings are optional: `DRIVE_UPLOAD_ACL`,
+  `DRIVE_SAVE_MAX_FILE_SIZE`, `API_DRIVE_SAVE_THROTTLE_RATE` (see the README).
 
 ## [0.6.1] - 2026-12-03
 

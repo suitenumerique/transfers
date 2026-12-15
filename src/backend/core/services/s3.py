@@ -222,6 +222,13 @@ def head_object_size(key: str) -> int:
     return int(response["ContentLength"])
 
 
+def open_object(key: str):
+    """Return a streaming body of an object, read with ``.read(n)``."""
+    client = get_s3_client()
+    response = client.get_object(Bucket=settings.AWS_STORAGE_BUCKET_NAME, Key=key)
+    return response["Body"]
+
+
 def best_effort_abort_multipart_uploads_from_files(files) -> None:
     """Best-effort abort across ``files`` (queryset or list of ``TransferFile``).
     Files without ``upload_id`` are skipped; per-file ``ClientError`` is logged

@@ -18,6 +18,7 @@ from timezone_field import TimeZoneField
 from core.enums import (
     ActorType,
     DeactivationReason,
+    DriveExportStatus,
     ScanStatus,
     SharingMode,
     TransferDirection,
@@ -907,3 +908,37 @@ class TransferEvent(BaseModel):
 
     def __str__(self):
         return f"{self.event_type} on {self.transfer_id}"
+
+
+class DriveExport(BaseModel):
+    """A copy of one transfer file into the Drive workspace of a signed-in user."""
+
+    transfer_file = models.ForeignKey(
+        TransferFile,
+        on_delete=models.CASCADE,
+        related_name="drive_exports",
+    )
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="drive_exports",
+    )
+    status = models.CharField(
+        max_length=16,
+        choices=DriveExportStatus.choices,
+        default=DriveExportStatus.PENDING,
+    )
+    drive_item_id = models.CharField(max_length=64)
+    upload_url = models.TextField(
+        blank=True,
+        default="",
+        help_text="Presigned PUT URL that Drive returned. Kept out of the "
+        "broker message, and cleared once the worker reads it.",
+    )
+    error = models.CharField(max_length=64, blank=True, default="")
+
+    class Meta:
+        db_table = "core_drive_export"
+
+    def __str__(self):
+        return f"Drive export {self.id} ({self.status})"

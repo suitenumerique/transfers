@@ -49,7 +49,16 @@ class TestConfigView:
 
         assert response.status_code == 200
         assert "DRIVE" in response.data
-        assert response.data["DRIVE"] == drive_config
+        assert response.data["DRIVE"] == {
+            **drive_config,
+            "save_enabled": False,
+            "save_max_file_size": 5 * 1024 * 1024 * 1024,
+        }
+
+    def test_drive_save_enabled_follows_setting(self, api_client, settings):
+        settings.DRIVE_SAVE_ENABLED = True
+        response = api_client.get(CONFIG_URL)
+        assert response.data["DRIVE"]["save_enabled"] is True
 
     def test_lagaufre_absent_when_urls_empty(self, api_client):
         """LAGAUFRE must not appear when the widget isn't configured.
