@@ -18,15 +18,18 @@ from lasuite.oidc_login.backends import (
 
 from core.authentication import (
     LOGIN_ERROR_ACCESS_DENIED,
+    LOGIN_ERROR_NOT_PROVISIONED,
     LOGIN_ERROR_UNAVAILABLE,
     OIDC_ACCESS_DENIED_SESSION_KEY,
     UserCannotAccessApp,
+    UserNotProvisioned,
 )
 from core.authentication import backends as auth_backends
 from core.authentication.backends import OIDCAuthenticationBackend
 from core.authentication.views import OIDCAuthenticationCallbackView
 from core.entitlements import EntitlementsUnavailableError
 from core.factories import UserFactory
+from core.models import User
 
 pytestmark = pytest.mark.django_db
 
@@ -78,13 +81,29 @@ def test_get_or_create_user_denied_raises_cannot_access():
             backend.get_or_create_user("access", "id", {})
 
 
-@override_settings(OIDC_OP_JWKS_ENDPOINT="http://oidc.test/jwks")
-def test_get_or_create_user_returns_none_when_base_declines():
-    """When the base backend declines (no match, creation disabled), fail
-    cleanly with None rather than run the entitlements gate on a null user."""
+@override_settings(
+    OIDC_OP_JWKS_ENDPOINT="http://oidc.test/jwks",
+    OIDC_CREATE_USER=False,
+    ENTITLEMENTS_BACKEND=STATIC_BACKEND,
+    ENTITLEMENTS_BACKEND_PARAMETERS=_static_params({"result": True}),
+)
+def test_get_or_create_user_refuses_an_unknown_user_when_creation_is_off():
+    """A first login with creation disabled fails with a reason, not silently."""
     backend = OIDCAuthenticationBackend()
-    with mock.patch.object(LaSuiteBackend, "get_or_create_user", return_value=None):
-        assert backend.get_or_create_user("access", "id", {}) is None
+    with (
+        mock.patch.object(
+            backend,
+            "get_userinfo",
+            return_value={"sub": "new-sub", "email": "new@example.com"},
+        ),
+        mock.patch(
+            "core.entitlements.backends.static.StaticEntitlementsBackend.can_access"
+        ) as can_access,
+        pytest.raises(UserNotProvisioned),
+    ):
+        backend.get_or_create_user("access", "id", {})
+    assert not can_access.called
+    assert not User.objects.filter(sub="new-sub").exists()
 
 
 @override_settings(
@@ -226,6 +245,25 @@ def test_denial_signs_out_a_previous_session(signed_in):
     assert request.session[OIDC_ACCESS_DENIED_SESSION_KEY] == LOGIN_ERROR_ACCESS_DENIED
 
 
+def test_authenticate_maps_unknown_user_to_not_provisioned_reason():
+    """An unknown user with creation disabled fails the login with its reason."""
+    request = _request()
+    request.user = mock.Mock(is_authenticated=True)
+    with (
+        mock.patch.object(
+            LaSuiteBackend, "authenticate", side_effect=UserNotProvisioned("x")
+        ),
+        mock.patch.object(auth_backends.auth, "logout") as logout,
+        mock.patch.object(auth_backends.logger, "warning") as warning,
+    ):
+        assert _backend_without_init().authenticate(request) is None
+    assert logout.called
+    assert warning.called
+    assert request.session[OIDC_ACCESS_DENIED_SESSION_KEY] == (
+        LOGIN_ERROR_NOT_PROVISIONED
+    )
+
+
 def test_authenticate_maps_outage_to_unavailable_reason():
     """An unreachable entitlements service fails the login as transient."""
     request = _request()
@@ -268,7 +306,10 @@ def test_provider_calls_are_bounded_by_the_timeout_settings():
     LOGIN_REDIRECT_URL_FAILURE="http://localhost:8980/errors",
     LOGIN_REDIRECT_URL="http://localhost:8980",
 )
-@pytest.mark.parametrize("reason", [LOGIN_ERROR_ACCESS_DENIED, LOGIN_ERROR_UNAVAILABLE])
+@pytest.mark.parametrize(
+    "reason",
+    [LOGIN_ERROR_ACCESS_DENIED, LOGIN_ERROR_NOT_PROVISIONED, LOGIN_ERROR_UNAVAILABLE],
+)
 def test_failure_url_carries_and_consumes_the_reason(reason):
     view = OIDCAuthenticationCallbackView()
     view.request = _request(_Session({OIDC_ACCESS_DENIED_SESSION_KEY: reason}))

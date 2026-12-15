@@ -15,6 +15,11 @@ const CONTENT_BY_REASON: Record<string, ErrorContent> = {
     title: "Access denied",
     message: "This service is not included in your operator's offer.",
   },
+  not_provisioned: {
+    title: "Account not found",
+    message:
+      "You do not have an account on this service. Please contact its administrator.",
+  },
   unavailable: {
     title: "Service temporarily unavailable",
     message:

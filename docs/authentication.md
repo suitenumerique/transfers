@@ -100,6 +100,22 @@ secret, `sslRequired: none`, `start-dev`, and an ephemeral database. None of it
 applies to production, where a real ProConnect/Keycloak deployment is configured
 through environment variables (real endpoints, real secrets, persistent storage).
 
+## Who can sign in
+
+Two settings decide who can use an instance:
+
+- `OIDC_CREATE_USER` creates an account at the first login. It defaults to
+  `False`: then only accounts that already exist can sign in. A new instance
+  must set it to `True`.
+- `ENTITLEMENTS_BACKEND` decides at each login if the account can use the
+  instance. The default `StaticEntitlementsBackend` allows every account. With
+  ProConnect, every agent of the federation can then use the instance. Set the
+  DeployCenter backend to limit access.
+
+To stop new sign-ups on an instance in use, set `OIDC_CREATE_USER` back to
+`False`. A refused first login goes to `/errors?reason=not_provisioned`, and
+the backend logs a warning.
+
 ## Troubleshooting
 
 - **"Invalid redirect uri"** on login/logout → the URL isn't in the client's
