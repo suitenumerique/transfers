@@ -245,6 +245,29 @@ def test_denial_signs_out_a_previous_session(signed_in):
     assert request.session[OIDC_ACCESS_DENIED_SESSION_KEY] == LOGIN_ERROR_ACCESS_DENIED
 
 
+@override_settings(
+    LOGIN_REDIRECT_URL_FAILURE="http://localhost:8980/errors",
+    LOGIN_REDIRECT_URL="http://localhost:8980",
+)
+@pytest.mark.parametrize("error", [UserCannotAccessApp("x"), UserNotProvisioned("x")])
+def test_refused_silent_relogin_signs_out_and_goes_home(error):
+    """A refused silent re-login signs the user out and stays silent."""
+    request = _request(_Session({"silent": True, "_auth_user_id": "1"}))
+    request.user = mock.Mock(is_authenticated=True)
+    with (
+        mock.patch.object(LaSuiteBackend, "authenticate", side_effect=error),
+        mock.patch.object(
+            auth_backends.auth, "logout", side_effect=lambda r: r.session.clear()
+        ),
+    ):
+        assert _backend_without_init().authenticate(request) is None
+    assert "_auth_user_id" not in request.session
+
+    view = OIDCAuthenticationCallbackView()
+    view.request = request
+    assert view.failure_url == view.success_url
+
+
 def test_authenticate_maps_unknown_user_to_not_provisioned_reason():
     """An unknown user with creation disabled fails the login with its reason."""
     request = _request()

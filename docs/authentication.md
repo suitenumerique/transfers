@@ -109,8 +109,13 @@ Two settings decide who can use an instance:
   must set it to `True`.
 - `ENTITLEMENTS_BACKEND` decides at each login if the account can use the
   instance. The default `StaticEntitlementsBackend` allows every account. With
-  ProConnect, every agent of the federation can then use the instance. Set the
-  DeployCenter backend to limit access.
+  ProConnect, every agent of the federation can then use the instance. To
+  limit access, set `ENTITLEMENTS_BACKEND` to
+  `core.entitlements.backends.deploycenter.DeployCenterEntitlementsBackend`.
+  `ENTITLEMENTS_BACKEND_PARAMETERS` must then give `base_url`, `service_id`
+  and `api_key`. DeployCenter also requires a `siret`: store the OIDC claim
+  with `OIDC_STORE_CLAIMS=siret`. Use `claim_defaults` only for local
+  development: it gives the same `siret` to every user without the claim.
 
 To stop new sign-ups on an instance in use, set `OIDC_CREATE_USER` back to
 `False`. A refused first login goes to `/errors?reason=not_provisioned`, and

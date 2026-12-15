@@ -65,7 +65,12 @@ class OIDCAuthenticationBackend(LaSuiteOIDCAuthenticationBackend):
         # otherwise leave the previous session signed in.
         user = getattr(request, "user", None)
         if user is not None and user.is_authenticated:
+            # logout() flushes the session: keep the flag that sends a failed
+            # silent login home instead of to /errors.
+            silent = request.session.get("silent")
             auth.logout(request)
+            if silent:
+                request.session["silent"] = silent
         return cls._fail_login(request, reason)
 
     @staticmethod
