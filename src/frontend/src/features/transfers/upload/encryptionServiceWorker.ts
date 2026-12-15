@@ -305,6 +305,18 @@ export function streamingDownloadUrl(
   return query ? `${path}?${query}` : path;
 }
 
+// Same file, decrypted for the preview: served inline when its type allows
+// it (sw.js INLINE_TYPES). Fetching it is journaled like a download.
+export function previewUrl(
+  token: string,
+  fileId: string,
+  filename: string,
+  recipientToken?: string,
+): string {
+  const url = streamingDownloadUrl(token, fileId, filename, recipientToken);
+  return url + (url.includes("?") ? "&" : "?") + "inline=1";
+}
+
 // Firefox terminates an "idle" SW after ~30s (Chrome's behaviour is
 // similar). Once ``fetch`` has handed the streamed Response to the
 // browser via ``respondWith`` no further events reach the worker, so

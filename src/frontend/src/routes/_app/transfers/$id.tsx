@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useTranslation } from "react-i18next";
-import { Spinner } from "@gouvfr-lasuite/ui-kit";
+import { Spinner } from "@gouvfr-lasuite/ui-components";
 import { TransferDetail } from "@/features/transfers/components/TransferDetail";
 import { useTransfer } from "@/features/transfers/api/useTransfer";
 

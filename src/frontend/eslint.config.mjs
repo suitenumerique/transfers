@@ -7,6 +7,8 @@ const eslintConfig = defineConfig([
     "dist/**",
     "src/routes.gen.ts",
     "scripts/**",
+    // Copied from pdfjs-dist by scripts/copy-pdf-assets.mjs.
+    "public/pdfjs/**",
     // Leftover from the pre-Vite Next.js dev build; the directory predates
     // the migration to Vite + TanStack Router and is not regenerated.
     ".next/**",

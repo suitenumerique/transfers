@@ -5,17 +5,16 @@ import {
   Button,
   Tooltip,
   VariantType,
-} from "@gouvfr-lasuite/cunningham-react";
-import { Spinner } from "@gouvfr-lasuite/ui-kit";
+} from "@gouvfr-lasuite/ui-components";
+import { FileIcon, Spinner } from "@gouvfr-lasuite/ui-components";
 import {
   CheckmarkShield,
-  Doc,
   FileError,
   Retry,
   Trash,
   Warning,
   WarningFilled,
-} from "@gouvfr-lasuite/ui-kit/icons";
+} from "@gouvfr-lasuite/ui-components/icons";
 import type { DepositReceipt } from "@/features/api/types";
 import { useConfig } from "@/features/providers/config";
 import {
@@ -31,6 +30,7 @@ import {
   UploadRing,
 } from "@/features/transfers/components/TransferForm";
 import { isScanBlocking } from "@/features/transfers/utils/scanStatus";
+import { ciphertextSize } from "@/features/transfers/upload/encryption";
 import { formatFileSize } from "@/features/utils/string-helper";
 import { depositErrorMessage } from "./depositErrors";
 
@@ -79,7 +79,10 @@ export function DepositUpload({
     if (draft.isFinalizing) return;
     setFileError(null);
     setSubmitError(null);
-    const oversized = incoming.find((f) => f.size > maxFileSize);
+    // The API caps the encrypted size: a little over the file's own.
+    const stored = (size: number) =>
+      ciphertextSize(size, config.TRANSFER_CHUNK_SIZE);
+    const oversized = incoming.find((f) => stored(f.size) > maxFileSize);
     if (oversized) {
       setFileError(
         t("File too large: {{name}} ({{size}}). Maximum: {{max}}.", {
@@ -97,8 +100,9 @@ export function DepositUpload({
       return;
     }
     const total =
-      draft.files.reduce((sum, f) => sum + f.total, 0) +
-      newFiles.reduce((sum, f) => sum + f.size, 0);
+      // ``size``, not ``total``: total turns encrypted once uploading starts.
+      draft.files.reduce((sum, f) => sum + stored(f.size), 0) +
+      newFiles.reduce((sum, f) => sum + stored(f.size), 0);
     if (total > maxDepositSize) {
       setFileError(
         t("Total size exceeds the limit of {{max}}.", {
@@ -158,7 +162,11 @@ export function DepositUpload({
             ) : df.state === "error" ? (
               <FileError />
             ) : (
-              <Doc />
+              <FileIcon
+                file={{ title: df.name, mimetype: df.mimeType }}
+                type="normal"
+                size={28}
+              />
             );
             return (
               <FileItem
@@ -267,9 +275,11 @@ export function DepositUpload({
                   </>
                 }
                 action={
-                  <button
+                  <Button
                     type="button"
-                    className="transfer-form__file-action"
+                    color="neutral"
+                    variant="tertiary"
+                    icon={<Trash />}
                     onClick={() => {
                       setFileError(null);
                       setSubmitError(null);
@@ -278,9 +288,7 @@ export function DepositUpload({
                     disabled={draft.isFinalizing}
                     aria-label={t("Delete")}
                     title={t("Delete")}
-                  >
-                    <Trash />
-                  </button>
+                  />
                 }
               />
             );

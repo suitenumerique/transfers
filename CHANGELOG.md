@@ -8,6 +8,34 @@ and this project adheres to
 
 ## [Unreleased]
 
+### Added
+
+- ✨(frontend) preview images and PDFs in the browser: the service worker
+  decrypts the file, and a preview counts as a download for receipts and
+  single-use links (#54)
+- ✨(frontend) let senders preview their files before and after they send
+  them, and keep the key of a confidential transfer in the sending browser
+  until the transfer expires (#54)
+- ✨(frontend) show an icon for each file type and each history event (#54)
+- ✨(back) record the downloads and previews of each deposit in the history
+  (#54)
+
+### Changed
+
+- ⬆️(frontend) move from ui-kit 0.23 and cunningham-react to
+  ui-components 2.0 (#54)
+- ♻️(deposits) only the owner of a deposit space can deactivate its
+  deposits. Members can still rename them (#54)
+
+### Fixed
+
+- 🐛(frontend) check the Drive relay before the picker opens, with a 5 s
+  limit, and check it again when the tab gets the focus (#54)
+- 🐛(deposits) count the size of a deposit once, as the API stores it
+  (encrypted) (#54)
+- 🐛(deposits) a code request for a deleted or closed space gets a 410, and
+  the page says when no code attempts remain (#54)
+
 ### Security
 
 - 🔒(deps) move the backend image to Python 3.14.11 (CVE-2026-119170) with
@@ -19,6 +47,10 @@ and this project adheres to
   backend images
 - 🔒(deps) bump Vite to 8.1.7 (CVE-2026-140097): the flaw only affects a
   dev server open to the network, not the production build
+
+### Deployment
+
+- Drive picker: the target Drive must set `SDK_ENABLED=True`.
 
 ## [0.6.1] - 2026-12-03
 

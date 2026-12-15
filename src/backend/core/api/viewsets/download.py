@@ -21,6 +21,7 @@ from rest_framework.views import APIView
 from core import models
 from core.api.serializers import DownloadTransferSerializer
 from core.api.throttling import PublicDownloadThrottle
+from core.api.utils import log_agent_event
 from core.enums import (
     ActorType,
     DeactivationReason,
@@ -307,16 +308,26 @@ class DownloadFileView(APIView):
         # Journaled like any other access (the event marks the moment a
         # presigned URL is handed out); a resume is flagged so the history
         # can show it as the continuation it is rather than a new download.
+        # ``preview`` is the client's word, so it only changes the label: a
+        # preview counts as a download everywhere else (receipt, one-shot).
+        payload = {
+            "file_id": str(transfer_file.id),
+            "filename": transfer_file.filename,
+            **({"resume": True} if resuming else {}),
+            **({"preview": True} if request.query_params.get("preview") == "1" else {}),
+        }
+        if transfer.is_inbound:
+            # A deposit is read by its owner and their space's members only:
+            # which agent took which file is worth keeping.
+            log_agent_event(
+                transfer, TransferEventType.FILE_DOWNLOADED, request, payload=payload
+            )
         recipient = _resolve_recipient(transfer, request)
         recorded = _record_visitor_event(
             transfer,
             TransferEventType.FILE_DOWNLOADED,
             request,
-            payload={
-                "file_id": str(transfer_file.id),
-                "filename": transfer_file.filename,
-                **({"resume": True} if resuming else {}),
-            },
+            payload=payload,
             recipient=recipient,
         )
         if recorded and recipient is not None:

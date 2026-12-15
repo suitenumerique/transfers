@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { anonymousPage, storageStateOf, USER1 } from "../helpers/auth";
+import { anonymousPage, pageAs, storageStateOf, USER1 } from "../helpers/auth";
 import { downloadedBytes, makeFile, uniqueTitle } from "../helpers/files";
 import { linkIn, waitForMail } from "../helpers/mail";
 import { createTransfer } from "../helpers/transfers";
@@ -54,11 +54,20 @@ test("a confidential link carries its key in the fragment", async ({
   expect((await downloadedBytes(unlocked)).equals(file.content)).toBe(true);
   await other.context().close();
 
-  // The owner cannot rebuild the link: no key, no link box.
+  // The sending browser kept the key: it shows the full link.
   await page.goto(`/transfers/${id}`);
   await expect(page.getByRole("heading", { name: title })).toBeVisible();
   await expect(page.getByText("Confidential").first()).toBeVisible();
-  await expect(page.getByLabel("Download link")).toHaveCount(0);
+  await expect(page.getByLabel("Download link")).toHaveValue(
+    new RegExp(`#${key}$`),
+  );
+
+  // Another browser of the same agent has no key, so no link.
+  const elsewhere = await pageAs(browser, USER1);
+  await elsewhere.goto(`/transfers/${id}`);
+  await expect(elsewhere.getByRole("heading", { name: title })).toBeVisible();
+  await expect(elsewhere.getByLabel("Download link")).toHaveCount(0);
+  await elsewhere.context().close();
 });
 
 test("a confidential email keeps the key out of the invitation", async ({

@@ -19,6 +19,19 @@ const IV_BYTES = 12;
 const TAG_BYTES = 16;
 const OVERHEAD = IV_BYTES + TAG_BYTES;
 const API_PATH = "/api/v1.0";
+// Types served inline for the preview (``?inline=1``), mirrored by
+// PREVIEW_MIME_TYPES in utils/preview.ts. Raster images and PDFs are never
+// rendered as a page of this origin; anything else, SVG included, stays an
+// attachment whatever type the sender declared.
+const INLINE_TYPES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/gif",
+  "image/webp",
+  "image/avif",
+  "image/bmp",
+  "application/pdf",
+]);
 
 // transferToken -> { key: CryptoKey, files: Map<fileId, FileMeta>, apiOrigin: string, expiresAt: number }
 // ``apiOrigin`` is the absolute base URL of the Django backend as seen from
@@ -314,6 +327,7 @@ self.addEventListener("fetch", (event) => {
   // the page matches them to its own pending download and not to another
   // tab's (or an earlier click's) request for the same file.
   const requestId = url.searchParams.get("dl") || "";
+  const inline = url.searchParams.get("inline") === "1";
   // Every notice about this request goes out under the event's lifetime:
   // the body transfer keeps the event pending, so waitUntil is allowed
   // from the stream callbacks and the worker isn't torn down with a
@@ -334,7 +348,16 @@ self.addEventListener("fetch", (event) => {
   // whether it's a network hiccup, a decrypt failure, or a bug. A readable
   // Response with the message keeps diagnostics possible.
   event.respondWith(
-    handleDownload(token, fileId, recipientToken, event.request, notify)
+    // A preview is read whole, once: no range or resume (each request would
+    // be one more journaled download).
+    handleDownload(
+      token,
+      fileId,
+      recipientToken,
+      inline ? null : event.request,
+      notify,
+      inline,
+    )
       .catch((err) => {
         const message =
           (err && err.message) || "Unexpected error while streaming the download.";
@@ -354,7 +377,7 @@ self.addEventListener("fetch", (event) => {
   );
 });
 
-async function handleDownload(token, fileId, recipientToken, request, notify) {
+async function handleDownload(token, fileId, recipientToken, request, notify, inline) {
   const entry = REGISTRY.get(token) || (await loadEntry(token));
   if (!entry) {
     // Neither in memory nor in the store: the page never registered this
@@ -403,7 +426,9 @@ async function handleDownload(token, fileId, recipientToken, request, notify) {
     (recipientToken ? `&r=${encodeURIComponent(recipientToken)}` : "") +
     (continuing && meta.resumeToken
       ? `&resume=${encodeURIComponent(meta.resumeToken)}`
-      : "");
+      : "") +
+    // Only labels the journal entry: a preview is a download all the same.
+    (inline ? "&preview=1" : "");
   // Never from the HTTP cache: each negotiation is an audited access,
   // and an error answer (a 410 is cacheable by default) must not outlive
   // the state it described.
@@ -472,16 +497,23 @@ async function handleDownload(token, fileId, recipientToken, request, notify) {
       () => notify({ type: "encryption-download-streaming" }),
     ),
   );
+  const asInline = inline && INLINE_TYPES.has(meta.mimeType);
   const headers = {
     "Content-Type": meta.mimeType,
     "Content-Disposition":
-      "attachment; filename=" + rfc5987FilenameStar(meta.filename),
-    "Accept-Ranges": "bytes",
-    ETag: etag,
+      (asInline ? "inline" : "attachment") +
+      "; filename=" +
+      rfc5987FilenameStar(meta.filename),
     // Tell the browser not to cache the decrypted stream — and irrelevant
     // anyway because the URL is one-shot per click.
     "Cache-Control": "no-store",
   };
+  if (asInline) {
+    headers["X-Content-Type-Options"] = "nosniff";
+  } else {
+    headers["Accept-Ranges"] = "bytes";
+    headers.ETag = etag;
+  }
   // What happens to the body after the headers went out is reported to
   // the page, which otherwise never hears of it: the browser cancelling
   // it (download paused or cancelled from its download manager — on

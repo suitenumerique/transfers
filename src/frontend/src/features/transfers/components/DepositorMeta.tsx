@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
-import { Tooltip } from "@gouvfr-lasuite/cunningham-react";
-import { Badge, Icon } from "@gouvfr-lasuite/ui-kit";
-import { Checkmark, Warning } from "@gouvfr-lasuite/ui-kit/icons";
+import { Tooltip } from "@gouvfr-lasuite/ui-components";
+import { Badge, Icon } from "@gouvfr-lasuite/ui-components";
+import { Checkmark, Warning } from "@gouvfr-lasuite/ui-components/icons";
 
 interface Depositor {
   depositor_name: string;

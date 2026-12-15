@@ -5,8 +5,8 @@ import {
   Button,
   Input,
   VariantType,
-} from "@gouvfr-lasuite/cunningham-react";
-import { CheckmarkShield } from "@gouvfr-lasuite/ui-kit/icons";
+} from "@gouvfr-lasuite/ui-components";
+import { CheckmarkShield } from "@gouvfr-lasuite/ui-components/icons";
 import { ApiError } from "@/features/api/client";
 import { useAuth } from "@/features/auth";
 import type { DepositReceipt } from "@/features/api/types";

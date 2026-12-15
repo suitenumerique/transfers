@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Checkbox, DatePicker, Select } from "@gouvfr-lasuite/cunningham-react";
-import { Icon } from "@gouvfr-lasuite/ui-kit";
+import { Checkbox, DatePicker, Select } from "@gouvfr-lasuite/ui-components";
+import { Icon } from "@gouvfr-lasuite/ui-components";
 import { useRetentionOptions } from "../api/useRetentionOptions";
 import { dateInputValue, endOfDayIso } from "../spaces";
 
