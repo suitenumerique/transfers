@@ -11,9 +11,7 @@ from datetime import timedelta
 
 from django.conf import settings
 from django.db import transaction
-from django.db.models import Count, IntegerField, Sum
-from django.db.models.fields.json import KeyTextTransform
-from django.db.models.functions import Cast
+from django.db.models import Count, Sum
 from django.utils import timezone
 
 import botocore
@@ -37,6 +35,7 @@ from core.api.throttling import DraftAddFileThrottle
 from core.api.utils import log_agent_event
 from core.enums import ScanStatus, SharingMode, TransferEventType
 from core.services import s3
+from core.services.outbound_quota import check_outbound_recipients
 from core.services.scan_budget import scan_wait_seconds
 from core.tasks import import_drive_file_task, submit_scan_task
 from core.templatetags.humanize_size import humanize_size
@@ -468,42 +467,13 @@ class TransferDraftViewSet(viewsets.GenericViewSet):
         return drf.response.Response(TransferDetailSerializer(transfer).data)
 
     def _check_recipient_quota(self, user, metadata):
-        """Cap how many invitation emails one agent can trigger per period
-        (THROTTLE_USER_OUTBOUND_RECIPIENTS). Each one goes out from our sender
-        with a title and file names the agent chose, so without a cap the
-        service is a relay for bulk mail. Checked on every finalize poll; the
-        recipients only count once the Transfer exists, so re-posts don't eat
-        into the quota. Counted from TRANSFER_CREATED events, which outlive
-        the transfer."""
+        """Cap the invitation emails one agent can trigger per period
+        (``outbound_quota``). Checked on every finalize poll; the recipients
+        only count once the Transfer exists, so re-posts don't eat into the
+        quota."""
         if metadata["sharing_mode"] != SharingMode.EMAIL:
             return
-        rate = settings.THROTTLE_USER_OUTBOUND_RECIPIENTS
-        if not rate:
-            return
-        # Held until the transaction ends, so concurrent finalizes by the same
-        # agent cannot both pass the check before either logs its event.
-        models.User.objects.select_for_update().get(pk=user.pk)
-        limit, period_name, period_seconds = rate
-        since = timezone.now() - timedelta(seconds=period_seconds)
-        recipients = Cast(
-            KeyTextTransform("recipient_count", "payload"), IntegerField()
-        )
-        current = (
-            models.TransferEvent.objects.filter(
-                actor_id=user.id,
-                event_type=TransferEventType.TRANSFER_CREATED,
-                created_at__gte=since,
-            ).aggregate(total=Sum(recipients))["total"]
-            or 0
-        )
-        amount = len(metadata["recipients"])
-        if current + amount > limit:
-            raise drf.exceptions.Throttled(
-                detail=(
-                    f"Rate limit exceeded: {current}/{limit} recipients "
-                    f"per {period_name}. Tried to add {amount} more."
-                )
-            )
+        check_outbound_recipients(user, len(metadata["recipients"]))
 
     def _reject_bad_finalize_shape(
         self, files, drive_files, browser_files, confidential

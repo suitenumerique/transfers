@@ -55,7 +55,7 @@ Abuse limits:
 
 | Setting | Default | Effect |
 |---|---|---|
-| `THROTTLE_USER_OUTBOUND_RECIPIENTS` | `200/day` | Invitation emails one agent may trigger per sliding period, all transfers together (finalize answers 429 past it). `count/period` with period `minute`, `hour` or `day`; empty to disable |
+| `THROTTLE_USER_OUTBOUND_RECIPIENTS` | `200/day` | Invitation emails one agent may trigger per sliding period, transfer recipients and deposit space share notices together (finalize and the space save answer 429 past it). `count/period` with period `minute`, `hour` or `day`; empty to disable |
 | `API_DRAFT_ADD_FILE_THROTTLE_RATE` | `300/hour` | Files an agent may attach (browser uploads and Drive imports) |
 | `API_TRANSFER_RESEND_THROTTLE_RATE` | `30/hour` | Invitation re-sends per agent |
 | `API_PUBLIC_DOWNLOAD_THROTTLE_RATE` | `1000/hour` | Download page + file URL calls per visitor IP (per user when signed in) |
@@ -111,6 +111,7 @@ collects its other pending sends. See `docs/authentication.md`.
 | `THROTTLE_DEPOSITS_PER_TARGET` | `30/day` | Deposits one space or one agent address may receive per sliding period (429 past it) |
 | `THROTTLE_DEPOSIT_CODES_PER_EMAIL` | `20/day` | Codes one depositor address may be sent, from any IP; each allows `DEPOSIT_OTP_MAX_ATTEMPTS` guesses, so this bounds guessing per address |
 | `THROTTLE_DEPOSITS_PER_DEPOSITOR` | `10/day` | Deposits one verified depositor email may make per sliding period |
+| `THROTTLE_DEPOSIT_SPACE_NOTICES_PER_EMAIL` | `5/day` | Share notices one address may be sent per sliding period, from all spaces and agents, and one per space. Past it, the member is added without a notice |
 | `API_DEPOSIT_CHALLENGE_THROTTLE_RATE` | `20/hour` | Code requests per IP |
 | `API_DEPOSIT_CHALLENGE_EMAIL_THROTTLE_RATE` | `5/hour` | Code requests per depositor email, from any IP: bounds the mail one address can be sent |
 | `API_DEPOSIT_VERIFY_THROTTLE_RATE` | `30/hour` | Code guesses per IP |
@@ -201,6 +202,7 @@ Django admin, at `/admin/worker-dashboard/` (superusers only).
 | `send_recipient_invitations_task` | on-demand | Triggered by `finalize` (email mode) and `resend` |
 | `send_deposit_notification_task` / `send_deposit_receipt_task` | on-demand | Triggered by a deposit's finalize |
 | `purge_deposit_challenges_task` | daily, at 00:50 | Drops depositor codes and sessions that hold no upload, once past the upload session and the `THROTTLE_DEPOSIT_CODES_PER_EMAIL` period (25 h by default) |
+| `purge_deposit_space_invitations_task` | daily, at 00:55 | Drops the share notice records, once past the `THROTTLE_USER_OUTBOUND_RECIPIENTS` and `THROTTLE_DEPOSIT_SPACE_NOTICES_PER_EMAIL` periods (25 h by default) |
 
 `python worker.py --ping` is the worker's healthcheck: it sends a ping on a
 queue only this container consumes and exits 0 once the answer comes back.
@@ -244,6 +246,18 @@ The key is stored locally on the sender's device (`localStorage`,
 keyed by transfer id) so the owner can rebuild the working link from
 their dashboard. Clearing browser data drops that copy — the transfer
 remains downloadable for anyone still holding the link.
+
+## Tokens in access logs
+
+Download links, deposit links, claim links and the scanner callback carry
+a bearer token in their URL. Caddy, Gunicorn and the Django loggers write
+`REDACTED` in place of the token: in the `/t/`, `/d/`, `/downloads/` and
+`/public-deposit-spaces/` paths, in the `r`, `token`, `resume` and `secret`
+parameters, and in the `Referer` header. The rule is in
+`src/backend/core/log_redaction.py` and in the `log` block of the
+Caddyfile; change the two together. The access log of a router in front
+of Caddy (for example the hosting provider's router) is out of this
+scope: it still holds the full URLs.
 
 ## Reverse proxy, client IP and the admin allowlist
 

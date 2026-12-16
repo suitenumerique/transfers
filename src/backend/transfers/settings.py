@@ -165,7 +165,7 @@ class Base(Configuration):
         environ_prefix=None,
     )
     # Throttling - limits invitation recipients per agent per time period,
-    # all transfers together, over a sliding window.
+    # all transfers and deposit space members together, over a sliding window.
     # Format: "count/period" where period is minute, hour, or day. None to disable.
     THROTTLE_USER_OUTBOUND_RECIPIENTS = ThrottleRateValue(
         "200/day",
@@ -249,6 +249,15 @@ class Base(Configuration):
     )
 
     # -- Deposit spaces --
+    # Share notices one address may be sent per sliding period, from any
+    # space and agent; one per space in that period. Past it, the member is
+    # added without a notice. These notices also count in
+    # THROTTLE_USER_OUTBOUND_RECIPIENTS.
+    THROTTLE_DEPOSIT_SPACE_NOTICES_PER_EMAIL = ThrottleRateValue(
+        "5/day",
+        environ_name="THROTTLE_DEPOSIT_SPACE_NOTICES_PER_EMAIL",
+        environ_prefix=None,
+    )
     # Days a deposit is kept, chosen per space among these. Comma-separated;
     # must include DEPOSIT_SPACE_DEFAULT_RETENTION_DAYS.
     DEPOSIT_SPACE_RETENTION_CHOICES = values.ListValue(
@@ -843,10 +852,14 @@ class Base(Configuration):
                 "style": "{",
             },
         },
+        "filters": {
+            "redact_secrets": {"()": "core.log_redaction.RedactSecretsFilter"},
+        },
         "handlers": {
             "console": {
                 "class": "logging.StreamHandler",
                 "formatter": "simple",
+                "filters": ["redact_secrets"],
             },
         },
         "root": {

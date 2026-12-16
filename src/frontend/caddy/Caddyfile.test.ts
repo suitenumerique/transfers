@@ -21,7 +21,8 @@ const API_ORIGIN = "{$TRANSFERS_FRONTEND_GAUFRE_API_ORIGIN}";
 // tracks the policy rather than a copy of it.
 const policy = (): Record<string, string> => {
   const header = CADDYFILE.match(/Content-Security-Policy\s+"([^"]+)"/);
-  if (!header) throw new Error("no Content-Security-Policy header in Caddyfile");
+  if (!header)
+    throw new Error("no Content-Security-Policy header in Caddyfile");
   return Object.fromEntries(
     header[1]
       .split(";")
@@ -80,7 +81,45 @@ describe("Caddyfile access log", () => {
     expect(CADDYFILE).toMatch(/\blog \{/);
     expect(CADDYFILE).toMatch(/output stdout/);
     // console, not json: these lines are read by a human in journalctl.
-    expect(CADDYFILE).toMatch(/format console/);
+    expect(CADDYFILE).toMatch(/format filter \{\s+wrap console/);
+  });
+
+  it("drops the tokens that URLs carry, from the URI and the Referer", () => {
+    // A download link opens a transfer to whoever holds it: a log reader
+    // must not get one. Go and JS read this pattern the same way; only the
+    // group reference differs (${1} in Go, $1 in JS).
+    const rules = [
+      ...CADDYFILE.matchAll(
+        /^\s*(\S+) regexp "([^"]+)" "\$\{1\}\$\{2\}REDACTED"$/gm,
+      ),
+    ];
+    expect(rules.map(([, field]) => field)).toEqual([
+      "request>uri",
+      "request>headers>Referer",
+    ]);
+    for (const [, , pattern] of rules) {
+      const redact = (uri: string) =>
+        uri.replace(new RegExp(pattern, "g"), "$1$2REDACTED");
+
+      expect(redact("/t/PUB?r=REC")).toBe("/t/REDACTED?r=REDACTED");
+      expect(
+        redact(
+          "/api/v1.0/downloads/PUB/files/f1/download/?resume=RES&preview=1",
+        ),
+      ).toBe(
+        "/api/v1.0/downloads/REDACTED/files/f1/download/?resume=REDACTED&preview=1",
+      );
+      expect(
+        redact("/api/v1.0/webhooks/scan-result/?file_id=f1&secret=S"),
+      ).toBe("/api/v1.0/webhooks/scan-result/?file_id=f1&secret=REDACTED");
+      expect(redact("/inbox/claim?token=C")).toBe(
+        "/inbox/claim?token=REDACTED",
+      );
+      expect(redact("/d/LINK")).toBe("/d/REDACTED");
+      expect(redact("/transfers/42?search=report")).toBe(
+        "/transfers/42?search=report",
+      );
+    }
   });
 
   it("keeps the healthcheck probes out of the log", () => {

@@ -61,6 +61,7 @@ from core.enums import (
 )
 from core.services import deposits
 from core.services.email import send_deposit_otp
+from core.services.outbound_quota import check_outbound_recipients, space_notices_due
 from core.tasks import (
     send_deposit_notification_task,
     send_deposit_receipt_task,
@@ -121,6 +122,8 @@ class DepositSpaceViewSet(viewsets.ModelViewSet):
                 "Only the owner of this space can change it."
             )
 
+    # Atomic with the save: a refused invitation quota keeps no change.
+    @transaction.atomic
     def perform_create(self, serializer):
         enforce_upload_entitlement(self.request.user)
         space = serializer.save(owner=self.request.user)
@@ -128,13 +131,30 @@ class DepositSpaceViewSet(viewsets.ModelViewSet):
         space.deposit_count = 0
         self._invite(space, serializer.added_members)
 
+    @transaction.atomic
     def perform_update(self, serializer):
         self._require_owner(serializer.instance)
         space = serializer.save()
         self._invite(space, serializer.added_members)
 
     def _invite(self, space, emails):
-        for email in emails:
+        due = space_notices_due(space, emails)
+        check_outbound_recipients(self.request.user, len(due))
+        if len(due) < len(emails):
+            logger.info(
+                "Deposit space %s: %d share notice(s) skipped, already sent",
+                space.id,
+                len(emails) - len(due),
+            )
+        models.DepositSpaceInvitation.objects.bulk_create(
+            [
+                models.DepositSpaceInvitation(
+                    inviter_id=self.request.user.id, space_id=space.id, email=e
+                )
+                for e in due
+            ]
+        )
+        for email in due:
             transaction.on_commit(
                 lambda e=email: send_deposit_space_shared_task.send(str(space.id), e)
             )

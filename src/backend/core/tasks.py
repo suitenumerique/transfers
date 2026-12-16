@@ -26,13 +26,14 @@ from core.enums import (
 from core.models import (
     DepositChallenge,
     DepositSpace,
+    DepositSpaceInvitation,
     Transfer,
     TransferDraft,
     TransferEvent,
     TransferFile,
     TransferRecipient,
 )
-from core.services import deposits, encryption, s3, safe_http
+from core.services import deposits, encryption, outbound_quota, s3, safe_http
 from core.services.email import (
     send_deposit_notification,
     send_deposit_receipt,
@@ -879,3 +880,13 @@ def purge_deposit_challenges_task():
     ).delete()
     if deleted:
         logger.info("Purged %d deposit challenge(s).", deleted)
+
+
+@cron("55 0 * * *")  # every day at 00:55
+@dramatiq.actor
+def purge_deposit_space_invitations_task():
+    """Delete share notice records that no email quota counts any more."""
+    cutoff = timezone.now() - outbound_quota.invitation_retention()
+    deleted, _ = DepositSpaceInvitation.objects.filter(created_at__lte=cutoff).delete()
+    if deleted:
+        logger.info("Purged %d deposit space invitation(s).", deleted)
