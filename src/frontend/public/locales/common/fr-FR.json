@@ -1,6 +1,8 @@
 {
   "Access denied": "Accès refusé",
   "This service is not included in your operator's offer.": "Ce service n'est pas inclus dans l'offre de votre opérateur.",
+  "Account not found": "Compte introuvable",
+  "You do not have an account on this service. Please contact its administrator.": "Vous n'avez pas de compte sur ce service. Merci de contacter son administrateur.",
   "Service temporarily unavailable": "Service momentanément indisponible",
   "We could not verify your access rights. Please try again in a moment.": "La vérification de vos droits d'accès a échoué. Merci de réessayer dans quelques instants.",
   "Sign-in failed": "La connexion a échoué",

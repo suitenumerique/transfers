@@ -1,6 +1,8 @@
 {
   "Access denied": "Access denied",
   "This service is not included in your operator's offer.": "This service is not included in your operator's offer.",
+  "Account not found": "Account not found",
+  "You do not have an account on this service. Please contact its administrator.": "You do not have an account on this service. Please contact its administrator.",
   "Service temporarily unavailable": "Service temporarily unavailable",
   "We could not verify your access rights. Please try again in a moment.": "We could not verify your access rights. Please try again in a moment.",
   "Sign-in failed": "Sign-in failed",

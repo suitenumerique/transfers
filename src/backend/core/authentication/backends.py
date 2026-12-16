@@ -13,9 +13,11 @@ from lasuite.oidc_login.backends import (
 
 from core.authentication import (
     LOGIN_ERROR_ACCESS_DENIED,
+    LOGIN_ERROR_NOT_PROVISIONED,
     LOGIN_ERROR_UNAVAILABLE,
     OIDC_ACCESS_DENIED_SESSION_KEY,
     UserCannotAccessApp,
+    UserNotProvisioned,
 )
 from core.entitlements import EntitlementsUnavailableError, get_entitlements_backend
 from core.models import DuplicateEmailError, User
@@ -30,22 +32,22 @@ class OIDCAuthenticationBackend(LaSuiteOIDCAuthenticationBackend):
     """
 
     def authenticate(self, request, **kwargs):
-        """Authenticate via OIDC and map entitlement outcomes to login failure.
+        """Authenticate via OIDC and map refused logins to a failure reason.
 
-        A denial and an unreachable entitlements service both fail the login,
-        but carry different reasons so the callback can tell the user which
-        happened (offer excludes the service vs. try again shortly).
+        A denial, an unknown account with creation disabled, and an unreachable
+        entitlements service all fail the login, but carry different reasons
+        so the callback can tell the user which happened.
         """
         try:
             return super().authenticate(request, **kwargs)
         except UserCannotAccessApp:
             logger.info("User denied app access by entitlements")
-            # The callback only logs out on ``?error=``: a denied re-login
-            # would otherwise leave the previous session signed in.
-            user = getattr(request, "user", None)
-            if user is not None and user.is_authenticated:
-                auth.logout(request)
-            return self._fail_login(request, LOGIN_ERROR_ACCESS_DENIED)
+            return self._refuse_login(request, LOGIN_ERROR_ACCESS_DENIED)
+        except UserNotProvisioned:
+            logger.warning(
+                "Login refused: no account matches and OIDC_CREATE_USER is off"
+            )
+            return self._refuse_login(request, LOGIN_ERROR_NOT_PROVISIONED)
         except EntitlementsUnavailableError:
             logger.warning("Entitlements service unavailable during login")
             return self._fail_login(request, LOGIN_ERROR_UNAVAILABLE)
@@ -55,6 +57,21 @@ class OIDCAuthenticationBackend(LaSuiteOIDCAuthenticationBackend):
                 "OIDC provider unreachable during login: %s", type(exc).__name__
             )
             return None
+
+    @classmethod
+    def _refuse_login(cls, request, reason):
+        """Sign out any previous session, then fail the login with ``reason``."""
+        # The callback only logs out on ``?error=``: a refused re-login would
+        # otherwise leave the previous session signed in.
+        user = getattr(request, "user", None)
+        if user is not None and user.is_authenticated:
+            # logout() flushes the session: keep the flag that sends a failed
+            # silent login home instead of to /errors.
+            silent = request.session.get("silent")
+            auth.logout(request)
+            if silent:
+                request.session["silent"] = silent
+        return cls._fail_login(request, reason)
 
     @staticmethod
     def _fail_login(request, reason):
@@ -67,13 +84,13 @@ class OIDCAuthenticationBackend(LaSuiteOIDCAuthenticationBackend):
 
         Identity handling (match, create, disabled-account and claims checks)
         stays in the base backend; this override only adds the entitlements
-        gate. When the base declines (no match and ``OIDC_CREATE_USER`` off) it
-        returns ``None`` and the login fails cleanly, without ever running the
-        gate on a null user.
+        gate. The base returns ``None`` when no account matches and
+        ``OIDC_CREATE_USER`` is off: that becomes ``UserNotProvisioned``, so
+        the login fails with a reason instead of silently.
         """
         user = super().get_or_create_user(access_token, id_token, payload)
         if user is None:
-            return None
+            raise UserNotProvisioned("No account matches and creation is disabled")
 
         result = get_entitlements_backend().can_access(user)
         if not result["result"]:

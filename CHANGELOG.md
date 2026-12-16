@@ -35,6 +35,8 @@ and this project adheres to
   (encrypted) (#54)
 - 🐛(deposits) a code request for a deleted or closed space gets a 410, and
   the page says when no code attempts remain (#54)
+- 🐛(auth) a first login with `OIDC_CREATE_USER` off now shows "Account not
+  found" and logs a warning, instead of a silent return to the home page
 
 ### Security
 
@@ -51,6 +53,9 @@ and this project adheres to
 ### Deployment
 
 - Drive picker: the target Drive must set `SDK_ENABLED=True`.
+- Set `OIDC_CREATE_USER=True` on a new instance. With the default `False`,
+  only accounts that already exist can sign in. `ENTITLEMENTS_BACKEND`
+  controls who can use the instance: see `docs/authentication.md`.
 
 ## [0.6.1] - 2026-12-03
 
