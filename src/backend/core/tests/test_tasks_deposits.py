@@ -2,6 +2,7 @@
 receipt, the purge of used-up challenges, and the abandoned-draft sweep on
 deposit drafts."""
 
+import uuid
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -16,10 +17,17 @@ from core.factories import (
     InboundTransferFactory,
     TransferFileFactory,
 )
-from core.models import DepositChallenge, Transfer, TransferDraft, TransferFile
+from core.models import (
+    DepositChallenge,
+    DepositSpaceInvitation,
+    Transfer,
+    TransferDraft,
+    TransferFile,
+)
 from core.tasks import (
     cleanup_abandoned_drafts_task,
     purge_deposit_challenges_task,
+    purge_deposit_space_invitations_task,
     send_deposit_notification_task,
     send_deposit_receipt_task,
 )
@@ -164,3 +172,18 @@ def test_abandoned_deposit_draft_is_swept(patched_s3):
 
     purge_deposit_challenges_task()
     assert not DepositChallenge.objects.exists()
+
+
+def test_invitations_purged_once_no_quota_counts_them(settings):
+    settings.THROTTLE_USER_OUTBOUND_RECIPIENTS = (200, "day", 86400)
+    settings.THROTTLE_DEPOSIT_SPACE_NOTICES_PER_EMAIL = (5, "hour", 3600)
+    old, recent = (
+        DepositSpaceInvitation.objects.create(
+            inviter_id=uuid.uuid4(), space_id=uuid.uuid4(), email="a@x.fr"
+        )
+        for _ in range(2)
+    )
+    _age(DepositSpaceInvitation, old, 26)
+    _age(DepositSpaceInvitation, recent, 24)
+    purge_deposit_space_invitations_task()
+    assert list(DepositSpaceInvitation.objects.all()) == [recent]

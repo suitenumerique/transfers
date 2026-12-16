@@ -8,6 +8,7 @@ a one-time code, verify it, upload with the session token, finalize.
 import re
 import threading
 import time
+import uuid
 from datetime import timedelta
 from unittest.mock import patch
 
@@ -18,7 +19,13 @@ from django.utils import timezone
 import pytest
 from rest_framework.test import APIClient
 
-from core.enums import ScanStatus, TransferDirection, TransferEventType, TransferStatus
+from core.enums import (
+    ActorType,
+    ScanStatus,
+    TransferDirection,
+    TransferEventType,
+    TransferStatus,
+)
 from core.factories import (
     DepositSpaceFactory,
     InboundTransferFactory,
@@ -29,6 +36,7 @@ from core.factories import (
 from core.models import (
     DepositChallenge,
     DepositSpace,
+    DepositSpaceInvitation,
     DepositSpaceMember,
     Transfer,
     TransferDraft,
@@ -37,10 +45,12 @@ from core.models import (
 from core.services import deposits as deposit_services
 from core.tests.test_api_drafts import VALID_KEY, _ciphertext_size
 from core.urls import router
+from core.utils import ThrottleRateValue
 
 pytestmark = pytest.mark.django_db
 
 SPACES_URL = "/api/v1.0/deposit-spaces/"
+RATE = ThrottleRateValue().to_python
 CHALLENGES_URL = "/api/v1.0/deposit-challenges/"
 DEPOSIT_DRAFTS_URL = "/api/v1.0/deposit-drafts/"
 DEPOSITOR = "depositor@example.org"
@@ -1263,6 +1273,119 @@ class TestSharedSpaces:
             assert _finalize(client, draft_id).status_code == 200
         notice = next(m for m in mail.outbox if m.to != [DEPOSITOR])
         assert sorted(notice.to) == sorted([space.owner.email, self.COLLEAGUE])
+
+
+class TestShareNoticeQuota:
+    """Share notices go out from our sender to addresses the owner chose:
+    they count in the agent's outbound budget and are capped per address."""
+
+    @pytest.fixture(autouse=True)
+    def _rates(self, settings):
+        settings.THROTTLE_USER_OUTBOUND_RECIPIENTS = RATE("3/day")
+        settings.THROTTLE_DEPOSIT_SPACE_NOTICES_PER_EMAIL = RATE("2/day")
+
+    @pytest.fixture(autouse=True)
+    def invite(self):
+        with patch(
+            "core.api.viewsets.deposit.send_deposit_space_shared_task.send"
+        ) as invite:
+            yield invite
+
+    @staticmethod
+    def _create(client, emails):
+        return client.post(
+            SPACES_URL, {"name": "x", "member_emails": emails}, format="json"
+        )
+
+    @staticmethod
+    def _share(client, space_id, emails):
+        return client.patch(
+            f"{SPACES_URL}{space_id}/", {"member_emails": emails}, format="json"
+        )
+
+    def test_new_spaces_share_one_budget(
+        self, authenticated_client, invite, django_capture_on_commit_callbacks
+    ):
+        with django_capture_on_commit_callbacks(execute=True):
+            first = self._create(authenticated_client, ["a@x.fr", "b@x.fr"])
+            second = self._create(authenticated_client, ["c@x.fr", "d@x.fr"])
+        assert first.status_code == 201, first.data
+        assert second.status_code == 429
+        # Refused as a whole: no space, no member, nothing queued.
+        assert DepositSpace.objects.count() == 1
+        assert invite.call_count == 2
+
+    def test_transfer_recipients_count_in_the_same_budget(
+        self, authenticated_client, user
+    ):
+        TransferEvent.objects.create(
+            transfer_id=uuid.uuid4(),
+            event_type=TransferEventType.TRANSFER_CREATED,
+            actor_type=ActorType.AGENT,
+            actor_id=user.id,
+            payload={"recipient_count": 2},
+        )
+        resp = self._create(authenticated_client, ["a@x.fr", "b@x.fr"])
+        assert resp.status_code == 429
+
+    def test_removing_and_adding_back_sends_nothing_new(
+        self, authenticated_client, user, invite, django_capture_on_commit_callbacks
+    ):
+        space = DepositSpaceFactory(owner=user)
+        with django_capture_on_commit_callbacks(execute=True):
+            for _ in range(3):
+                assert (
+                    self._share(authenticated_client, space.id, ["a@x.fr"]).status_code
+                    == 200
+                )
+                assert (
+                    self._share(authenticated_client, space.id, []).status_code == 200
+                )
+        assert invite.call_count == 1
+        assert DepositSpaceInvitation.objects.count() == 1
+
+    def test_deleting_the_space_gives_nothing_back(self, authenticated_client):
+        created = self._create(authenticated_client, ["a@x.fr", "b@x.fr", "c@x.fr"])
+        assert created.status_code == 201, created.data
+        DepositSpace.objects.filter(pk=created.data["id"]).delete()
+        assert self._create(authenticated_client, ["d@x.fr"]).status_code == 429
+
+    def test_an_address_gets_few_notices_from_all_agents(self, invite, settings):
+        settings.THROTTLE_USER_OUTBOUND_RECIPIENTS = None
+        for _ in range(3):
+            client = APIClient()
+            client.force_login(UserFactory())
+            resp = self._create(client, ["target@x.fr"])
+            # Past the cap the member is still added, without a notice.
+            assert resp.status_code == 201, resp.data
+            assert resp.data["member_emails"] == ["target@x.fr"]
+        assert DepositSpaceInvitation.objects.count() == 2
+
+    def test_disabled_caps_send_every_notice(self, authenticated_client, settings):
+        settings.THROTTLE_USER_OUTBOUND_RECIPIENTS = None
+        settings.THROTTLE_DEPOSIT_SPACE_NOTICES_PER_EMAIL = None
+        for _ in range(3):
+            assert self._create(authenticated_client, ["a@x.fr"]).status_code == 201
+        assert DepositSpaceInvitation.objects.count() == 3
+
+
+@pytest.mark.django_db(transaction=True)
+def test_parallel_space_creations_share_one_quota(settings):
+    settings.THROTTLE_USER_OUTBOUND_RECIPIENTS = RATE("2/day")
+    owner = UserFactory()
+
+    def create():
+        client = APIClient()
+        client.force_login(owner)
+        return client.post(
+            SPACES_URL,
+            {"name": "x", "member_emails": ["a@x.fr", "b@x.fr"]},
+            format="json",
+        )
+
+    with patch("core.api.viewsets.deposit.send_deposit_space_shared_task.send"):
+        assert _race(create, create, create) == [201, 429, 429]
+    assert DepositSpaceInvitation.objects.count() == 2
 
 
 class TestDeleteDeposit:

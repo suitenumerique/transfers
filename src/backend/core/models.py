@@ -310,6 +310,27 @@ class DepositSpaceMember(BaseModel):
         return self.email
 
 
+class DepositSpaceInvitation(BaseModel):
+    """A share notice sent for a deposit space. Not FK-constrained: the
+    email quotas count these rows, so removing a member or deleting the
+    space gives nothing back."""
+
+    inviter_id = models.UUIDField()
+    space_id = models.UUIDField()
+    email = models.EmailField()
+
+    class Meta:
+        db_table = "core_deposit_space_invitation"
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["inviter_id", "created_at"]),
+            models.Index(fields=["email", "created_at"]),
+        ]
+
+    def __str__(self):
+        return f"{self.email} on {self.space_id}"
+
+
 class DepositChallenge(BaseModel):
     """A depositor proving their email with a one-time code, then holding
     the upload session it unlocks. Targets a deposit space, or an agent's

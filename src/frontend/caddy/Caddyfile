@@ -54,9 +54,20 @@
 	# answers on its own — an admin allowlist refusal, an alias redirect, a
 	# static 404 — left no trace anywhere: those never reach Django, whose
 	# log was the only one we had.
+	# Bearer tokens travel in URLs: download (/t/, /downloads/) and deposit
+	# (/d/, /public-deposit-spaces/) paths, and the r, token, resume and
+	# secret parameters. Whoever reads the log must not get them, so the
+	# filter keeps the route and drops the value. Same rule as
+	# core/log_redaction.py, which Gunicorn and Django apply.
 	log {
 		output stdout
-		format console
+		format filter {
+			wrap console
+			fields {
+				request>uri regexp "(/t/|/d/|/downloads/|/public-deposit-spaces/)[^/?#]+|((?:^|[?&])(?:r|token|resume|secret)=)[^&#]*" "${1}${2}REDACTED"
+				request>headers>Referer regexp "(/t/|/d/|/downloads/|/public-deposit-spaces/)[^/?#]+|((?:^|[?&])(?:r|token|resume|secret)=)[^&#]*" "${1}${2}REDACTED"
+			}
+		}
 	}
 
 	# Probes only, for volume: lprobe and the platform poll on a loop, each

@@ -38,6 +38,12 @@ and this project adheres to
 
 ### Security
 
+- 🔒(deposits) count deposit space share notices in the agent's
+  `THROTTLE_USER_OUTBOUND_RECIPIENTS` budget, and send one address at most
+  `THROTTLE_DEPOSIT_SPACE_NOTICES_PER_EMAIL` notices (`5/day`), one per
+  space. Removing a member or deleting a space gives nothing back
+- 🔒(logs) write `REDACTED` in place of the tokens that URLs carry, in the
+  Caddy, Gunicorn and Django logs
 - 🔒(deps) move the backend image to Python 3.14.11 (CVE-2026-119170) with
   uv 0.13.15
 - 🔒(deps) refresh libssl3t64 to 3.5.10-1~deb13u1 (CVE-2026-84786,
@@ -51,6 +57,8 @@ and this project adheres to
 ### Deployment
 
 - Drive picker: the target Drive must set `SDK_ENABLED=True`.
+- Access logs collected before this release still hold the full URLs,
+  tokens included. Purge them, or restrict who can read them.
 
 ## [0.6.1] - 2026-12-03
 
