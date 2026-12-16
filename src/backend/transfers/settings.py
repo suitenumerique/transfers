@@ -64,8 +64,10 @@ class Base(Configuration):
     WSGI_APPLICATION = "transfers.wsgi.application"
 
     # Database
+    # Checks a persistent connection (CONN_MAX_AGE > 0) before each request or
+    # task reuses it; workers need DbConnectionsMiddleware (transfers/broker.py).
     DATABASES = {
-        "default": dj_database_url.config()
+        "default": dj_database_url.config(conn_health_checks=True)
         if os.environ.get("DATABASE_URL")
         else {
             "ENGINE": values.Value(
@@ -84,6 +86,7 @@ class Base(Configuration):
                 "localhost", environ_name="DB_HOST", environ_prefix=None
             ),
             "PORT": values.Value(5432, environ_name="DB_PORT", environ_prefix=None),
+            "CONN_HEALTH_CHECKS": True,
         },
     }
     DEFAULT_AUTO_FIELD = "django.db.models.AutoField"

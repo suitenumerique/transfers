@@ -14,6 +14,7 @@ synchronous :class:`EagerBroker`, so no Redis is required.
 
 import logging
 
+from django import db
 from django.conf import settings
 
 import dramatiq
@@ -36,6 +37,32 @@ class _SentryMiddleware(dramatiq.Middleware):
     def after_process_message(self, broker, message, *, result=None, exception=None):  # pylint: disable=redefined-outer-name
         if exception is not None and message.failed:
             sentry_sdk.capture_exception(exception)
+
+
+class DbConnectionsMiddleware(dramatiq.Middleware):
+    """Drop a worker thread's dead or expired database connection around
+    each message.
+
+    Django does this only on ``request_started`` / ``request_finished``, and a
+    worker thread serves no request: without this middleware, a connection
+    that the server closed fails every later task of the thread. Same hooks
+    as ``django_dramatiq.middleware.DbConnectionsMiddleware``.
+    """
+
+    def _close_old_connections(self, *_args, **_kwargs):
+        db.close_old_connections()
+
+    before_process_message = _close_old_connections
+    # Also called after a failed message, with ``exception`` set.
+    after_process_message = _close_old_connections
+    after_skip_message = _close_old_connections
+
+    def _close_all_connections(self, *_args, **_kwargs):
+        db.connections.close_all()
+
+    before_consumer_thread_shutdown = _close_all_connections
+    before_worker_thread_shutdown = _close_all_connections
+    before_worker_shutdown = _close_all_connections
 
 
 class EagerBroker(StubBroker):
@@ -67,6 +94,7 @@ def _make_broker():
         from dramatiq.results.backends import StubBackend
 
         instance = EagerBroker()
+        instance.add_middleware(DbConnectionsMiddleware())
         instance.add_middleware(Results(backend=StubBackend()))
         _no_retry_by_default(instance)
         return instance
@@ -79,6 +107,7 @@ def _make_broker():
         url=settings.WORKER_BROKER_URL,
         namespace=settings.WORKER_QUEUE_NAMESPACE,
     )
+    instance.add_middleware(DbConnectionsMiddleware())
     # Only the healthcheck's ping stores a result (see transfers/health.py).
     instance.add_middleware(
         Results(

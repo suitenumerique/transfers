@@ -2,12 +2,15 @@
 healthcheck and the admin-mounted worker dashboard."""
 
 from argparse import Namespace
+from unittest import mock
 
 from django.conf import settings
+from django.db import OperationalError, connection, connections
 from django.test import Client
 
 import dramatiq
 import pytest
+from dramatiq.brokers.stub import StubBroker
 from dramatiq.middleware import Retries
 from dramatiq_crontab import scheduler as cron_registry
 
@@ -15,7 +18,7 @@ from core import tasks
 from core.factories import UserFactory
 
 from transfers import health
-from transfers.broker import EagerBroker
+from transfers.broker import DbConnectionsMiddleware, EagerBroker
 
 pytestmark = pytest.mark.django_db
 
@@ -89,6 +92,78 @@ def test_tasks_do_not_retry_unless_they_ask():
 def test_ping_answers_pong():
     """The healthcheck actor answers."""
     assert health.ping.fn() == "pong"
+
+
+def test_ping_fails_when_the_database_fails():
+    """A worker that cannot reach the database turns the container unhealthy."""
+    with mock.patch.object(
+        connection, "cursor", side_effect=OperationalError("the connection is closed")
+    ):
+        with pytest.raises(OperationalError):
+            health.ping.fn()
+        assert health.is_alive() is False
+
+
+def test_db_connections_middleware_registered():
+    """Every task runs with the middleware that drops dead connections."""
+    assert any(
+        isinstance(m, DbConnectionsMiddleware) for m in dramatiq.get_broker().middleware
+    )
+
+
+@pytest.mark.django_db(transaction=True)
+class TestDeadConnectionInWorkerThread:
+    """PostgreSQL closes the connection that a worker thread keeps between
+    two tasks (restart, failover, idle timeout)."""
+
+    @staticmethod
+    def _run_twice_with_backend_killed(middleware):
+        stub = StubBroker(middleware=middleware)
+        backend_pids = []
+
+        @dramatiq.actor(broker=stub, max_retries=0)
+        def query_database():
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_backend_pid()")
+                backend_pids.append(cursor.fetchone()[0])
+
+        worker = dramatiq.Worker(stub, worker_threads=1, worker_timeout=100)
+        worker.start()
+        try:
+            query_database.send()
+            stub.join(query_database.queue_name)
+            worker.join()
+
+            killer = connections.create_connection("default")
+            try:
+                with killer.cursor() as cursor:
+                    cursor.execute("SELECT pg_terminate_backend(%s)", [backend_pids[0]])
+            finally:
+                killer.close()
+
+            query_database.send()
+            stub.join(query_database.queue_name)
+            worker.join()
+        finally:
+            worker.stop()
+            stub.close()
+        return backend_pids
+
+    def test_next_task_reconnects(self):
+        """The middleware drops the dead connection: the next task succeeds."""
+        broker_middleware = [
+            *StubBroker().middleware,
+            DbConnectionsMiddleware(),
+        ]
+        pids = self._run_twice_with_backend_killed(broker_middleware)
+        assert len(pids) == 2
+        assert pids[0] != pids[1]
+
+    def test_without_middleware_next_task_fails(self):
+        """The scenario of the incident: without the middleware, the thread
+        reuses the dead connection."""
+        with pytest.raises(OperationalError):
+            self._run_twice_with_backend_killed(None)
 
 
 class TestWorkerArgv:

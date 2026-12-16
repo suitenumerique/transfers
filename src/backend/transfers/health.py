@@ -3,12 +3,13 @@
 Each worker consumes a queue of its own container, ``ping.<hostname>``, so a
 ping is answered by this worker and not another one. ``python worker.py
 --ping`` sends one and waits for the answer: that covers the broker, the
-consumer, a worker thread and the result backend.
+consumer, a worker thread, the database and the result backend.
 """
 
 import socket
 
 from django.conf import settings
+from django.db import connection
 
 import dramatiq
 from dramatiq.middleware import Middleware
@@ -29,7 +30,13 @@ PING_QUEUE = f"ping.{socket.gethostname()}"
     result_ttl=30_000,  # ms
 )
 def ping():
-    """Answer the healthcheck."""
+    """Answer the healthcheck, if the database answers too.
+
+    Every task needs the database: a worker that cannot reach it is not
+    healthy. The exception fails the ping, so ``is_alive`` returns False.
+    """
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT 1")
     return "pong"
 
 

@@ -29,6 +29,9 @@ and this project adheres to
 
 ### Fixed
 
+- 🐛(back) reconnect the worker to the database after PostgreSQL closes
+  its connections, and turn the worker unhealthy when the database is
+  unreachable: antivirus scans stopped until a restart
 - 🐛(frontend) check the Drive relay before the picker opens, with a 5 s
   limit, and check it again when the tab gets the focus (#54)
 - 🐛(deposits) count the size of a deposit once, as the API stores it
