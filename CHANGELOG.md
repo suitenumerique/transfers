@@ -8,6 +8,8 @@ and this project adheres to
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-17
+
 ### Added
 
 - ✨(frontend) preview images and PDFs in the browser: the service worker
@@ -199,7 +201,8 @@ and this project adheres to
 Earlier releases (0.1.0, 0.2.0, 0.3.1 to 0.3.3, 0.4.0) have no release
 notes. See their git tags.
 
-[unreleased]: https://github.com/suitenumerique/transfers/compare/v0.6.1...main
+[unreleased]: https://github.com/suitenumerique/transfers/compare/v0.7.0...main
+[0.7.0]: https://github.com/suitenumerique/transfers/compare/v0.6.1...v0.7.0
 [0.6.1]: https://github.com/suitenumerique/transfers/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/suitenumerique/transfers/compare/v0.5.3...v0.6.0
 [0.5.3]: https://github.com/suitenumerique/transfers/compare/v0.5.2...v0.5.3
