@@ -18,6 +18,7 @@ COMPOSE_RUN         = $(COMPOSE) run --rm --build
 COMPOSE_RUN_APP     = $(COMPOSE_RUN) backend-dev
 COMPOSE_RUN_APP_DB  = $(COMPOSE_RUN) backend-db
 COMPOSE_RUN_APP_TOOLS = $(COMPOSE_RUN) --no-deps backend-dev
+COMPOSE_MOCKS       = $(COMPOSE) -f compose.yaml -f compose.mocks.yaml
 
 # -- Backend
 MANAGE              = $(COMPOSE_RUN_APP) python manage.py
@@ -92,7 +93,7 @@ build: ## build the project containers
 .PHONY: build
 
 down: ## stop and remove containers, networks, images, and volumes
-	@$(COMPOSE) down
+	@$(COMPOSE_MOCKS) down
 .PHONY: down
 
 logs: ## display all services logs (follow mode)
@@ -100,8 +101,13 @@ logs: ## display all services logs (follow mode)
 .PHONY: logs
 
 start: ## start all development services
+	@$(COMPOSE_MOCKS) rm --force --stop file-scanner deploycenter drive
 	@$(COMPOSE) up --force-recreate --build -d frontend-dev backend-dev worker-dev --wait
 .PHONY: start
+
+start-mocks: ## start all development services, with mocks of the scanner, DeployCenter and Drive
+	@$(COMPOSE_MOCKS) up --force-recreate --build -d frontend-dev backend-dev worker-dev --wait
+.PHONY: start-mocks
 
 start-minimal: ## start minimal services (backend and DB only)
 	@$(COMPOSE) up --force-recreate --build -d backend-db --wait
@@ -112,7 +118,7 @@ status: ## an alias for "docker compose ps"
 .PHONY: status
 
 stop: ## stop all development services
-	@$(COMPOSE) --profile "*" stop
+	@$(COMPOSE_MOCKS) --profile "*" stop
 .PHONY: stop
 
 restart: ## restart all development services
