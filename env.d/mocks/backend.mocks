@@ -1,0 +1,19 @@
+# Read after backend.defaults and backend.local when compose.mocks.yaml is
+# loaded (make start-mocks): the backend then talks to the mocks in src/mocks/.
+
+# File-scanner mock. The mock checks the JWT claims but not the signature,
+# so any 32 bytes do as a key: these are all zeros.
+SCAN_ENABLED=True
+SCAN_SERVICE_URL=http://file-scanner:8000
+SCAN_WEBHOOK_BASE_URL=http://backend-dev:8000
+SCAN_JWT_PRIVATE_KEY=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+
+# DeployCenter mock. Keycloak sends no siret, so the default one is used.
+# user3@example.local is denied (see compose.mocks.yaml).
+ENTITLEMENTS_BACKEND=core.entitlements.backends.deploycenter.DeployCenterEntitlementsBackend
+ENTITLEMENTS_BACKEND_PARAMETERS={"base_url": "http://deploycenter:8000/api/v1.0/entitlements/", "service_id": 1, "api_key": "deploycenter-dev-key", "claim_defaults": {"siret": "21140001500015"}}
+
+# Drive mock. The worker downloads from the Docker network, which the
+# SSRF guard refuses unless private networks are allowed.
+DRIVE_BASE_URL=http://drive.localhost:8990
+DRIVE_IMPORT_ALLOW_PRIVATE_NETWORKS=True

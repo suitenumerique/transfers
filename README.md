@@ -32,6 +32,10 @@ Services:
 (`user1@example.local` / `user1`). Dev runs the real OIDC flow against a
 local Keycloak — no ProConnect needed. See [`docs/authentication.md`](docs/authentication.md).
 
+**External services:** `make start-mocks` starts the same stack with mocks of
+the file-scanner, DeployCenter and Drive, so you can try the antivirus scan,
+the entitlements and the Drive picker. See [`src/mocks/README.md`](src/mocks/README.md).
+
 **Tests:** `make test` runs the backend and frontend unit tests. `make e2e`
 runs the end-to-end tests (Playwright) on a separate stack, beside the dev
 one. See [`src/e2e/README.md`](src/e2e/README.md).

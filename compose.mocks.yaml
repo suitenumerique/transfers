@@ -1,0 +1,61 @@
+# Development stand-ins for the external services: the file-scanner,
+# DeployCenter (entitlements) and Drive. Load it on top of compose.yaml:
+#   make start-mocks
+# Each mock is one standard-library Python file in src/mocks/ (see its
+# README for the test files and the verdict markers).
+
+x-mock: &mock
+  image: python:3.14-slim
+  user: ${DOCKER_USER:-1000}
+  volumes:
+    - ./src/mocks:/mocks:ro
+  healthcheck:
+    test: ["CMD", "python", "-c", "import os, urllib.request as u; u.urlopen(f'http://localhost:{os.environ[\"MOCK_PORT\"]}/health', timeout=1)"]
+    interval: 2s
+    retries: 15
+
+services:
+  file-scanner:
+    <<: *mock
+    command: ["python", "-u", "/mocks/file_scanner.py"]
+    environment:
+      - MOCK_PORT=8000
+
+  deploycenter:
+    <<: *mock
+    command: ["python", "-u", "/mocks/deploycenter.py"]
+    environment:
+      - MOCK_PORT=8000
+      - MOCK_DEPLOYCENTER_API_KEY=deploycenter-dev-key
+      - MOCK_DEPLOYCENTER_DENIED_EMAILS=user3@example.local
+
+  # The browser and the worker must use the same Drive URL. Browsers resolve
+  # *.localhost to loopback (then the published port), and the alias makes
+  # the same name resolve to this container on the Docker network.
+  drive:
+    <<: *mock
+    command: ["python", "-u", "/mocks/drive.py"]
+    environment:
+      - MOCK_PORT=8990
+      - MOCK_DRIVE_BASE_URL=http://drive.localhost:8990
+    ports:
+      - "127.0.0.1:8990:8990"
+    networks:
+      default:
+        aliases:
+          - drive.localhost
+
+  backend-dev:
+    env_file:
+      - env.d/mocks/backend.mocks
+    depends_on:
+      file-scanner:
+        condition: service_healthy
+      deploycenter:
+        condition: service_healthy
+      drive:
+        condition: service_healthy
+
+  worker-dev:
+    env_file:
+      - env.d/mocks/backend.mocks

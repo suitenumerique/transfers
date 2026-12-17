@@ -12,6 +12,8 @@ and this project adheres to
 
 ### Added
 
+- 🔧(dev) add `make start-mocks`: the dev stack with mocks of the
+  file-scanner, DeployCenter and Drive
 - ✨(frontend) preview images and PDFs in the browser: the service worker
   decrypts the file, and a preview counts as a download for receipts and
   single-use links (#54)
